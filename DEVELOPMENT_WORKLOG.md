@@ -131,3 +131,9 @@ name **Cadence**.
 - Secret hygiene: no tokens/credentials in the tree (scan before commit);
   the PAT used for the push was used one-shot and is not stored in
   `.git/config` or any tracked file.
+- CI result: first runs failed on runner-specific issues (ffmpeg no longer
+  preinstalled on ubuntu-latest; audiopus-sys's vendored CMakeLists rejected
+  by CMake ≥ 4) — fixed in commit `4ae18c8` (ffmpeg install step +
+  CMAKE_POLICY_VERSION_MINIMUM=3.5, same hardening in the Dockerfile).
+  **CI green on GitHub Actions: Node job (typecheck + full test suite +
+  dashboard/bot builds) and Rust sidecar release build both pass.**
