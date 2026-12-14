@@ -5,9 +5,12 @@
 # ---------- Stage 1: build the Rust sidecar --------------------------------
 FROM --platform=$BUILDPLATFORM rust:1-bookworm AS sidecar-builder
 ARG TARGETPLATFORM
+# audiopus-sys vendors libopus via CMake; make that path deterministic.
+ENV CMAKE_POLICY_VERSION_MINIMUM=3.5
 # Cross-compile when the target differs from the build platform.
-RUN case "$TARGETPLATFORM" in \
-    linux/arm64) rustup target add aarch64-unknown-linux-gnu && apt-get update && apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu && echo 'export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc' >> ~/.cargo/config ;; \
+RUN apt-get update && apt-get install -y --no-install-recommends cmake && \
+    case "$TARGETPLATFORM" in \
+    linux/arm64) rustup target add aarch64-unknown-linux-gnu && apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu && echo 'export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc' >> ~/.cargo/config ;; \
   esac
 WORKDIR /build
 COPY sidecar/Cargo.toml sidecar/Cargo.lock* ./sidecar/
