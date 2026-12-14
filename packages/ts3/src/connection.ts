@@ -167,12 +167,18 @@ export class Ts3Connection {
 	/** Apply reconnect-required settings now (after dashboard confirmation). */
 	async reconnect(): Promise<void> {
 		if (!this.client?.ready) {
-			await this.connect();
+			if (this.deps.config.get().teamspeak.host) {
+				await this.connect();
+			}
 			return;
 		}
 		logger.component('ts3').info('Reconnecting to apply new connection settings');
-		this.client.sendCommand({ t: 'disconnect' });
-		this.client.sendCommand(this.lastConnectParams ?? { t: 'reconnect' });
+		if (this.state.connected || this.state.connecting) {
+			this.client.sendCommand({ t: 'disconnect' });
+		}
+		if (this.deps.config.get().teamspeak.host) {
+			await this.connect();
+		}
 	}
 
 	async stop(): Promise<void> {

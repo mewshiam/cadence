@@ -87,12 +87,16 @@ describe('settings schema consistency', () => {
 });
 
 describe('config layering', () => {
-	it('defaults → db → env with env winning', () => {
-		const { db, config } = makeConfig({ CADENCE_TS3_HOST: 'env.example', CADENCE_TS3_PORT: '1234' });
+	it('defaults → env seed → db with dashboard edits remaining editable', () => {
+		const { db, store, events, config } = makeConfig({ CADENCE_TS3_HOST: 'env.example', CADENCE_TS3_PORT: '1234' });
 		expect(config.get().teamspeak.host).toBe('env.example');
 		expect(config.get().teamspeak.port).toBe(1234);
-		// Env-pinned values cannot be changed through the dashboard.
-		expect(() => config.setValues('teamspeak', { host: 'other.example' })).toThrow(/pinned/);
+		expect(config.getEnvPinned()).toEqual([]);
+		// Env-seeded values can still be edited in the dashboard and persist over env on reload.
+		config.setValues('teamspeak', { host: 'other.example' });
+		const reloaded = new ConfigManager(store, events, { CADENCE_TS3_HOST: 'env.example', CADENCE_TS3_PORT: '1234' });
+		expect(reloaded.get().teamspeak.host).toBe('other.example');
+		expect(reloaded.get().teamspeak.port).toBe(1234);
 		db.close();
 	});
 

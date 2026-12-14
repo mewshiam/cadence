@@ -9,8 +9,9 @@ const result = await build({
 	target: 'node24',
 	format: 'esm',
 	outdir: 'dist',
-	// Native/builtin modules stay external; everything else is bundled.
-	packages: 'external',
+	// Node builtins stay external; workspace packages and npm deps are bundled
+	// so the runtime image needs no node_modules.
+	outExtension: { '.js': '.mjs' },
 	banner: {
 		js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
 	},
@@ -24,4 +25,4 @@ try {
 } catch {
 	console.warn('dashboard/dist not built yet — run npm run build -w apps/dashboard');
 }
-console.log('bot bundled to apps/bot/dist/app.js');
+console.log('bot bundled to apps/bot/dist/main.mjs');

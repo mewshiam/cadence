@@ -204,7 +204,7 @@ describe('network isolation: media plane', () => {
 		const res = await ctx.proxy.fetch(proxiedUrl('/via-env'), { source: 'test' });
 		expect(await res.text()).toBe('MEDIA-BYTES');
 		expect(socks.connections.length).toBe(1);
-		expect(ctx.config.getEnvPinned()).toContain('proxy.host');
+		expect(ctx.config.getEnvPinned()).toEqual([]);
 		socks.close();
 		ctx.db.close();
 	});

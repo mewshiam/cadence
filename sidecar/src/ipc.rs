@@ -68,7 +68,7 @@ impl AudioChannels {
 }
 
 #[derive(Deserialize, Debug)]
-#[serde(tag = "t", rename_all = "camelCase")]
+#[serde(tag = "t", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Command {
 	Connect { #[serde(flatten)] params: ConnectParams },
 	Disconnect,
@@ -84,6 +84,7 @@ pub enum Command {
 }
 
 #[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct IpcClient {
 	pub client_id: u16,
 	pub uid: String,
@@ -97,6 +98,7 @@ pub struct IpcClient {
 }
 
 #[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct IpcChannel {
 	pub id: u64,
 	pub name: String,
@@ -106,7 +108,7 @@ pub struct IpcChannel {
 
 /// Events emitted to Node (one JSON object per line on stdout).
 #[derive(Serialize, Debug)]
-#[serde(tag = "t", rename_all = "camelCase")]
+#[serde(tag = "t", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Event {
 	Ready { version: String },
 	State {
@@ -150,6 +152,7 @@ pub enum Event {
 }
 
 #[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct IpcFrom {
 	pub client_id: u16,
 	pub uid: String,

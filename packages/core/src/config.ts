@@ -18,9 +18,10 @@ export interface SettingsChange {
 }
 
 /**
- * Layered configuration: defaults → persisted settings → environment
- * variables. Environment variables always win (containers pin settings),
- * and pinned fields are reported so the dashboard can mark them read-only.
+ * Layered configuration: defaults → environment seed → persisted settings.
+ * Environment variables seed initial values when no persisted override exists
+ * and do not pin fields read-only, so dashboard edits always remain enabled
+ * and persist across restarts (unless CADENCE_ENV_PIN=true is set).
  */
 export class ConfigManager {
 	private data: Settings;
@@ -33,15 +34,9 @@ export class ConfigManager {
 		env: Record<string, string | undefined> = process.env,
 	) {
 		this.data = structuredClone(DEFAULT_SETTINGS);
-		// Layer 2: persisted values.
-		for (const section of SETTINGS_SCHEMA) {
-			const persisted = store.getSetting(`section:${section.id}`);
-			if (persisted && typeof persisted === 'object') {
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				(this.data as any)[section.id] = { ...(this.data as any)[section.id], ...persisted };
-			}
-		}
-		// Layer 3: environment.
+		const pinFromEnv = env.CADENCE_ENV_PIN === '1' || env.CADENCE_ENV_PIN?.toLowerCase() === 'true';
+
+		// Layer 2: environment (seeds initial values; pins only if CADENCE_ENV_PIN=true).
 		for (const [envName, { section, key, type }] of Object.entries(ENV_SETTING_MAP)) {
 			const raw = env[envName];
 			if (raw === undefined || raw === '') continue;
@@ -55,7 +50,21 @@ export class ConfigManager {
 			}
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 			(this.data as any)[section][key] = value;
-			this.envPinned.add(`${section}.${key}`);
+			if (pinFromEnv) {
+				this.envPinned.add(`${section}.${key}`);
+			}
+		}
+
+		// Layer 3: persisted values (override env seeds unless pinned).
+		for (const section of SETTINGS_SCHEMA) {
+			const persisted = store.getSetting(`section:${section.id}`);
+			if (persisted && typeof persisted === 'object') {
+				for (const [key, value] of Object.entries(persisted as Record<string, unknown>)) {
+					if (this.envPinned.has(`${section.id}.${key}`)) continue;
+					// eslint-disable-next-line @typescript-eslint/no-explicit-any
+					(this.data as any)[section.id][key] = value;
+				}
+			}
 		}
 	}
 

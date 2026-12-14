@@ -701,7 +701,9 @@ export function registerRoutes(app: FastifyInstance, deps: ApiDeps): void {
 	});
 
 	app.get('/api/proxy/logs', { preHandler: [requirePermission('proxy.view')] }, async () => {
-		return deps.logger.tail({ components: ['proxy', 'ytdlp', 'media', 'resolver'], limit: 200 });
+		return {
+			entries: deps.logger.tail({ components: ['proxy', 'ytdlp', 'media', 'resolver'], limit: 200 }),
+		};
 	});
 
 	// ---- logs ------------------------------------------------------------------

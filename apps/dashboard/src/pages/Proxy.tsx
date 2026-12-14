@@ -41,7 +41,7 @@ export function ProxyPage() {
 		try {
 			const [i, l] = await Promise.all([api<ProxyInfo>('/api/proxy'), api<{ entries: LogEntry[] }>('/api/proxy/logs')]);
 			setInfo(i);
-			setLogs(l.entries);
+			setLogs(Array.isArray(l?.entries) ? l.entries : []);
 		} catch (err) {
 			setToast(err instanceof Error ? err.message : 'Failed to load proxy info');
 		}

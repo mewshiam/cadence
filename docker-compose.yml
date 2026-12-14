@@ -14,18 +14,20 @@ services:
       - "${CADENCE_HTTP_PORT:-8080}:8080"
     environment:
       # Where TeamSpeak and proxy settings come from (all optional —
-      # everything can also be configured in the dashboard):
+      # everything can also be configured in the dashboard).
+      # Leave empty so fields stay editable in the dashboard; set values in
+      # .env only if you want to seed them at container start.
       CADENCE_TS3_HOST: ${CADENCE_TS3_HOST:-}
-      CADENCE_TS3_PORT: ${CADENCE_TS3_PORT:-9987}
-      CADENCE_TS3_NICKNAME: ${CADENCE_TS3_NICKNAME:-Cadence}
+      CADENCE_TS3_PORT: ${CADENCE_TS3_PORT:-}
+      CADENCE_TS3_NICKNAME: ${CADENCE_TS3_NICKNAME:-}
       CADENCE_TS3_CHANNEL_PATH: ${CADENCE_TS3_CHANNEL_PATH:-}
       # Media proxy (all music traffic; TeamSpeak traffic is NEVER proxied).
       # Inside a container, 127.0.0.1 refers to the container itself —
       # use host.docker.internal to reach a proxy on the host.
-      CADENCE_PROXY_ENABLED: ${CADENCE_PROXY_ENABLED:-false}
-      CADENCE_PROXY_PROTOCOL: ${CADENCE_PROXY_PROTOCOL:-socks5h}
-      CADENCE_PROXY_HOST: ${CADENCE_PROXY_HOST:-host.docker.internal}
-      CADENCE_PROXY_PORT: ${CADENCE_PROXY_PORT:-10808}
+      CADENCE_PROXY_ENABLED: ${CADENCE_PROXY_ENABLED:-}
+      CADENCE_PROXY_PROTOCOL: ${CADENCE_PROXY_PROTOCOL:-}
+      CADENCE_PROXY_HOST: ${CADENCE_PROXY_HOST:-}
+      CADENCE_PROXY_PORT: ${CADENCE_PROXY_PORT:-}
       CADENCE_PROXY_USERNAME: ${CADENCE_PROXY_USERNAME:-}
       CADENCE_PROXY_PASSWORD: ${CADENCE_PROXY_PASSWORD:-}
       # Bootstrap-only:

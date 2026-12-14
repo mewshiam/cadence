@@ -25,7 +25,7 @@ export class SidecarClient extends EventEmitter {
 	private restarts = 0;
 	private lastStableAt = 0;
 	private lastPingNonce = 0;
-	private lastPongNonce = 0;
+	private lastPongAt = 0;
 	private healthTimer: NodeJS.Timeout | null = null;
 	private restartTimer: NodeJS.Timeout | null = null;
 	private _ready = false;
@@ -171,7 +171,7 @@ export class SidecarClient extends EventEmitter {
 				this.emit('event:ready', event);
 				break;
 			case 'pong':
-				this.lastPongNonce = event.nonce;
+				this.lastPongAt = Date.now();
 				break;
 			case 'audioStopped':
 				this.emit('event', event);
@@ -226,15 +226,16 @@ export class SidecarClient extends EventEmitter {
 
 	private startHealth(): void {
 		this.stopHealth();
+		this.lastPongAt = Date.now();
 		this.healthTimer = setInterval(() => {
+			if (!this._ready) return;
+			if (Date.now() - this.lastPongAt > HEALTH_TIMEOUT_MS) {
+				logger.component('sidecar').error('Sidecar health check failed — killing for restart');
+				this.kill();
+				return;
+			}
 			this.lastPingNonce = (this.lastPingNonce + 1) % 1_000_000;
 			this.sendCommand({ t: 'ping', nonce: this.lastPingNonce });
-			setTimeout(() => {
-				if (this.lastPongNonce !== this.lastPingNonce && this._ready) {
-					logger.component('sidecar').error('Sidecar health check failed — killing for restart');
-					this.kill();
-				}
-			}, HEALTH_TIMEOUT_MS);
 		}, HEALTH_INTERVAL_MS);
 	}
 

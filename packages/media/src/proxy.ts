@@ -312,7 +312,7 @@ async function connectThroughSocks(
 	callback: (err: Error | null, socket?: net.Socket) => void,
 ): Promise<void> {
 	try {
-		const port = Number(options.port);
+		const port = Number(options.port) || (options.protocol === 'https:' ? 443 : 80);
 		let destinationHost = options.hostname;
 		if (!remoteDns) {
 			// Local DNS: resolve here, pass the IP to the proxy.

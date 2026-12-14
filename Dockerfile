@@ -18,7 +18,10 @@ WORKDIR /build/sidecar
 # Cache the dependency build with a dummy main.
 RUN mkdir -p src && echo 'fn main() {}' > src/main.rs && cargo build --release 2>/dev/null || true
 COPY sidecar/src ./src
-RUN cargo build --release && cp target/release/cadence-ts3 /cadence-ts3
+# COPY preserves host mtimes, which can be older than the dummy source above:
+# touch everything so cargo rebuilds the real crate instead of keeping the stub.
+RUN find src -type f -exec touch {} + \
+    && cargo build --release && cp target/release/cadence-ts3 /cadence-ts3
 
 # ---------- Stage 2: build the dashboard SPA --------------------------------
 FROM node:24-bookworm-slim AS dashboard-builder
@@ -73,4 +76,4 @@ VOLUME /data
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD node -e "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-ENTRYPOINT ["node", "/opt/cadence/app/app.js"]
+ENTRYPOINT ["node", "/opt/cadence/app/main.mjs"]

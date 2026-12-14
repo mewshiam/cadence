@@ -149,7 +149,7 @@ export function Settings() {
 					{active.fields.map((field) => {
 						const value = values[field.key];
 						const isPinned = pinned.has(`${active.id}.${field.key}`);
-						const disabled = !canEdit || isPinned || field.readonly;
+						const disabled = !canEdit || isPinned || Boolean(field.readonly);
 						return (
 							<div className="field" key={field.key} style={{ maxWidth: 560 }}>
 								<label htmlFor={`set-${field.key}`}>
@@ -180,6 +180,16 @@ export function Settings() {
 										disabled={disabled}
 										onChange={(e) => setField(field.key, Number(e.target.value))}
 									/>
+								) : field.key === 'identity' ? (
+									<IdentityEditor identity={String(value ?? '')} canEdit={canEdit} onSaved={load} />
+								) : field.type === 'json' ? (
+									<JsonField
+										key={`${active.id}.${field.key}`}
+										id={`set-${field.key}`}
+										value={value}
+										disabled={disabled}
+										onChange={(v) => setField(field.key, v)}
+									/>
 								) : field.type === 'text' ? (
 									<textarea
 										id={`set-${field.key}`}
@@ -197,8 +207,6 @@ export function Settings() {
 										placeholder="unchanged"
 										onChange={(e) => setField(field.key, e.target.value)}
 									/>
-								) : field.key === 'identity' ? (
-									<IdentityEditor identity={String(value ?? '')} canEdit={canEdit} onSaved={load} />
 								) : (
 									<input
 										id={`set-${field.key}`}
@@ -215,6 +223,34 @@ export function Settings() {
 					{active.id === 'identity' ? <p className="help">{IDENTITY_HELP}</p> : null}
 				</Card>
 			) : null}
+		</>
+	);
+}
+
+function JsonField({ id, value, disabled, onChange }: { id: string; value: unknown; disabled: boolean; onChange: (value: unknown) => void }) {
+	const [text, setText] = useState(() => JSON.stringify(value ?? null, null, 2));
+	const [error, setError] = useState<string | null>(null);
+	return (
+		<>
+			<textarea
+				id={id}
+				rows={4}
+				value={text}
+				disabled={disabled}
+				spellCheck={false}
+				style={{ fontFamily: 'monospace' }}
+				onChange={(e) => {
+					const next = e.target.value;
+					setText(next);
+					try {
+						onChange(JSON.parse(next));
+						setError(null);
+					} catch (err) {
+						setError(err instanceof Error ? err.message : 'Invalid JSON');
+					}
+				}}
+			/>
+			{error ? <span className="help" style={{ color: 'var(--error)' }}>Invalid JSON — {error}</span> : null}
 		</>
 	);
 }

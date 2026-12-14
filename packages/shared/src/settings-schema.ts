@@ -120,7 +120,7 @@ export const SETTINGS_SCHEMA: SettingsSectionDef[] = [
 			{ key: 'direct', label: 'Direct audio URLs enabled', type: 'boolean' },
 			{ key: 'radio', label: 'Internet radio enabled', type: 'boolean' },
 			{ key: 'spotifyMetadata', label: 'Spotify links (metadata search only)', type: 'boolean', help: 'Resolves Spotify links to title/artist and searches playable providers.' },
-			{ key: 'priority', label: 'Provider priority', type: 'json', readonly: true, help: 'Ordered by dragging in the list below.' },
+			{ key: 'priority', label: 'Provider priority', type: 'json', help: 'JSON array of provider ids, highest priority first.' },
 			{ key: 'resolveTimeoutSec', label: 'Resolve timeout (s)', type: 'number', min: 5, max: 300 },
 			{ key: 'retries', label: 'Retries per provider', type: 'number', min: 0, max: 5 },
 			{ key: 'fallbackEnabled', label: 'Alternative-source fallback', type: 'boolean' },
@@ -187,8 +187,8 @@ export const SETTINGS_SCHEMA: SettingsSectionDef[] = [
 		fields: [
 			{ key: 'prefix', label: 'Command prefix', type: 'string' },
 			{ key: 'cooldownSec', label: 'Per-user cooldown (s)', type: 'number', min: 0, max: 60 },
-			{ key: 'aliases', label: 'Aliases', type: 'json', readonly: true, help: 'Edited in the list below.' },
-			{ key: 'commandPermissions', label: 'Command role overrides', type: 'json', readonly: true },
+			{ key: 'aliases', label: 'Aliases', type: 'json', help: 'JSON map of command name -> alias.' },
+			{ key: 'commandPermissions', label: 'Command role overrides', type: 'json' },
 		],
 	},
 	{
@@ -203,7 +203,7 @@ export const SETTINGS_SCHEMA: SettingsSectionDef[] = [
 			{ key: 'cleanupTempFiles', label: 'Automatic temp file cleanup', type: 'boolean' },
 			{ key: 'prefetchNext', label: 'Prefetch upcoming tracks', type: 'boolean' },
 			{ key: 'greetingsEnabled', label: 'Greet users joining the channel', type: 'boolean' },
-			{ key: 'greetingMessages', label: 'Greeting messages', type: 'json', readonly: true, help: '{name} is replaced with the joining user. One is picked randomly.' },
+			{ key: 'greetingMessages', label: 'Greeting messages', type: 'json', help: '{name} is replaced with the joining user. One is picked randomly.' },
 		],
 	},
 	{
