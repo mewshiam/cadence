@@ -118,3 +118,16 @@ name **Cadence**.
    independently of Cadence (documented in TROUBLESHOOTING.md §4).
 4. Out of initial scope (hooks exist, not implemented): soundboard, TTS,
    full plugin system, multi-instance management.
+
+## Release — v0.1.0 pushed to GitHub
+
+- Repository: https://github.com/mewshiam/cadence (branch `main`, commit `2031d11`).
+- Pre-push verification re-run after sandbox recycle: typecheck (7 workspaces),
+  29/29 tests, dashboard build, esbuild bot bundle, `cargo check` on the
+  sidecar (fresh toolchain), boot smoke (health/login/state API).
+- GitHub Actions CI added (`.github/workflows/ci.yml`): Node job = npm ci +
+  typecheck + full test suite + dashboard build + bot bundle; Rust job =
+  release build of the sidecar.
+- Secret hygiene: no tokens/credentials in the tree (scan before commit);
+  the PAT used for the push was used one-shot and is not stored in
+  `.git/config` or any tracked file.
