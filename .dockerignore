@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+**/dist
+**/build
+apps/dashboard/node_modules
+.git
+.env
+.env.local
+data
+logs
+docs
+*.md
+sidecar/target
+tests
+scripts

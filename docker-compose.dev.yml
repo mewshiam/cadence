@@ -1,0 +1,26 @@
+# Development compose: run the bot with tsx (hot reload) plus watch builds.
+services:
+  cadence-dev:
+    image: node:24-bookworm-slim
+    container_name: cadence-dev
+    working_dir: /repo
+    command: >
+      sh -c "npm install --no-audit --no-fund
+      && npm run build -w apps/dashboard
+      && npm run dev -w apps/bot"
+    ports:
+      - "8080:8080"
+      - "5173:5173"
+    environment:
+      CADENCE_DATA_DIR: /data
+      CADENCE_LISTEN_HOST: 0.0.0.0
+    volumes:
+      - .:/repo
+      - cadence-dev-data:/data
+      - node-modules:/repo/node_modules
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  cadence-dev-data:
+  node-modules:

@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  node:
+    name: Node — typecheck, tests, builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck all workspaces
+        run: npm run typecheck --workspaces --if-present
+      - name: Test suite (unit + network isolation + fake sidecar + ffmpeg pipeline)
+        run: npx vitest run
+      - name: Build dashboard SPA
+        run: npm run build -w apps/dashboard
+      - name: Bundle bot (esbuild)
+        run: npm run build -w apps/bot
+
+  sidecar:
+    name: Rust sidecar — build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: sidecar
+      - name: Build sidecar (release, tsclientlib + opus)
+        working-directory: sidecar
+        run: cargo build --release

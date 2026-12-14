@@ -1,0 +1,14 @@
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+.env
+.env.local
+/data/
+/logs/
+*.log
+.DS_Store
+coverage/
+.vite/
+target/
+sidecar/target/

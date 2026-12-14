@@ -1,0 +1,24 @@
+{
+  "name": "@cadence/bot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "dev": "tsx watch src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@cadence/shared": "*",
+    "@cadence/core": "*",
+    "@cadence/media": "*",
+    "@cadence/ts3": "*",
+    "@cadence/playback": "*",
+    "@cadence/server": "*"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "tsx": "^4.19.0"
+  }
+}

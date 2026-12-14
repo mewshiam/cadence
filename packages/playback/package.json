@@ -1,0 +1,17 @@
+{
+  "name": "@cadence/playback",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@cadence/shared": "*",
+    "@cadence/core": "*",
+    "@cadence/media": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}
