@@ -1,14 +1,31 @@
-node_modules/
-dist/
-build/
-*.tsbuildinfo
-.env
-.env.local
+# Rust / Cargo
+/target/
+**/target/
+
+# Trunk output for the Leptos dashboard (built artifact)
+/crates/cadence-dashboard/dist/
+/pkg/
+
+# Local toolchain (sandbox-only, never committed)
+/.toolchain/
+
+# Runtime data
 /data/
 /logs/
+*.db
+*.db-shm
+*.db-wal
 *.log
+*.log.*
+
+# Environment / secrets
+.env
+.env.local
+*.local.toml
+
+# IDE / OS
+.vscode/
+.idea/
 .DS_Store
-coverage/
-.vite/
-target/
-sidecar/target/
+Thumbs.db
+Desktop.ini
