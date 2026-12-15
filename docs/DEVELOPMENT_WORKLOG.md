@@ -92,21 +92,70 @@ Build note: the sandbox disk filled up with 4.4 GB of build output (160 MB test 
 the dev profile now builds without DWARF (`debug = 0`), which keeps the binaries small while
 panic messages keep file and line numbers.
 
+## Phase 5 — Media providers (commit `1d15174`)
+
+`cadence-providers` turns links and search terms into tracks and tells the cache where the
+audio is. `ProviderRegistry` holds one provider per kind and answers `resolve_url`, `search`
+and `stream`; a confidence matcher (title, artist and duration) picks the best candidate when
+a Spotify link is played from another provider. Four delivery kinds exist: one file, a list
+of fragments, an HLS manifest and a live stream. `StreamSource::fetch_request` converts the
+first two into the cache's download request, so the audio is stored once and replayed from
+disk. The cache learned to write a fragmented download (HLS init segment plus any number of
+media fragments) into one stored file. `Track.content_type` was added because a direct link
+ending in `.mp3` can serve a WAV; the stored file now keeps the extension of what was
+actually sent.
+
+YouTube is spoken to through the InnerTube API with four clients tried in order
+(ANDROID_VR, IOS, ANDROID, TVHTML5_SIMPLY_EMBEDDED_PLAYER); the web key and version are read
+from the home page and cached for 12 hours. Search, single videos and playlists (with
+continuation pages, up to 300 tracks) are implemented. Streams whose URL carries a signature
+cipher are solved by loading the player's own JavaScript into the `boa` engine on one
+blocking thread and calling the functions the player uses.
+
+### Test evidence (15 December 2026, direct connection)
+
+Local tests (no network): 40 unit tests and 3 integration tests against a local HTTP server.
+A direct link served as `audio/wav` is stored with the extension `wav`, decodes to
+48 000 Hz stereo and is played from the cache the second time (one download). A web page is
+rejected as a track; radio and live playlists are never stored.
+
+Live tests (`-- --ignored`), all passing:
+
+| Check | Result |
+| --- | --- |
+| SoundCloud `forss/flickermood` | stored as one MP4 of 4 320 403 bytes, 213.9 s of audio, second play from the cache |
+| SoundCloud search "Flickermood Forss" | best result "Flickermood" by Forss, confidence 100 |
+| YouTube `dQw4w9WgXcQ` | M4A of 3 449 447 bytes from `*.googlevideo.com`, 213.1 s of audio, second play from the cache |
+| YouTube search "Never Gonna Give You Up Rick Astley" | best result "Rick Astley - Never Gonna Give You Up (Official Animated Video)", confidence 100 |
+| Spotify track link | matched "Rick Astley - Never Gonna Give You Up" on YouTube, confidence 100 |
+
+### Known limits of this phase
+
+- YouTube playlists are parsed by unit tests on recorded answer layouts, but the live browse
+  answer now uses a newer page layout (`pageHeaderRenderer`) with no `playlistVideoRenderer`
+  entries, so the playlist test is marked as not passing and the parser needs the new layout.
+- The signature solver was verified against a synthetic player script only; today's
+  ANDROID_VR stream URLs needed no cipher.
+- Radio streams with MPEG-TS fragments cannot be decoded by Symphonia; such streams need a
+  different fragment format before they can be played.
+- Spotify playlists are read through the embed pages, which list at most 50 tracks.
+- Nothing was verified through a proxy in this phase; the proxy path itself is covered by the
+  `cadence-net` and `cadence-cache` tests with local proxies.
+
 ## Known limitations at this point
 
 - The WebM path cannot seek (live WebM has no index); seeking is available for every other format.
 - The resampler's flush adds up to two chunks (about 40 ms) of silence at the end of a track.
-- YouTube provider behaviour is designed but not implemented; the sandbox IP cannot verify playback.
-- The cache is not yet connected to a player: providers and playback (next phases) call
-  `AudioCache::open`/`prefetch` and the dashboard will expose its statistics and `clear`.
+- The cache and the providers are not yet connected to a player: the playback crate (next
+  phase) calls `AudioCache::open`/`prefetch` and the dashboard will expose the statistics
+  and `clear`.
 
 ## Not started
 
-`cadence-providers` (YouTube InnerTube, SoundCloud, direct URLs, radio, Spotify metadata,
-fallback matching), `cadence-ts3` (connection, identity, channels, chat, reconnect),
-`cadence-playback` (queue/player, Auto-DJ, chat commands), `cadence-server` (first-run setup,
-sessions, RBAC, CSRF, rate limit, REST + WebSocket, log buffer), `cadence-dashboard` (18
-sections in Leptos), `cadence-windows` and the `cadence` binary (tray, SCM service, named-pipe
-IPC, single instance, DPAPI secrets, CLI), backups/restore API, update mechanism, soundboard,
-TTS, greetings, automation, plugin hooks, the license review, CI, config examples and the
-Windows installer/portable build. Nothing has been built or run on Windows yet.
+`cadence-ts3` (connection, identity, channels, chat, reconnect), `cadence-playback`
+(queue/player, Auto-DJ, chat commands), `cadence-server` (first-run setup, sessions, RBAC,
+CSRF, rate limit, REST + WebSocket, log buffer), `cadence-dashboard` (18 sections in Leptos),
+`cadence-windows` and the `cadence` binary (tray, SCM service, named-pipe IPC, single
+instance, DPAPI secrets, CLI), backups/restore API, update mechanism, soundboard, TTS,
+greetings, automation, plugin hooks, the license review, CI, config examples and the Windows
+installer/portable build. Nothing has been built or run on Windows yet.

@@ -101,7 +101,10 @@ pub async fn load(client: &MediaHttpClient, kind: &str, id: &str) -> Result<Spot
     let url = Url::parse(&format!("{EMBED}/{kind}/{id}")).expect("constant address");
     let body = client.bytes(&url, &[("Accept-Language", "en-US,en;q=0.9")]).await?;
     let html = String::from_utf8_lossy(&body).into_owned();
-    parse_embed_page(&html).ok_or_else(|| Error::Provider { provider: "spotify".into(), message: format!("Spotify has no {kind} with the id {id}") })
+    parse_embed_page(&html).ok_or_else(|| Error::Provider {
+        provider: "spotify".into(),
+        message: format!("the Spotify page of this {kind} did not list its tracks (unknown id, or a changed page layout)"),
+    })
 }
 
 /// The playable tracks for a Spotify link, found on the enabled providers.

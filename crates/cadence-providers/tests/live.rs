@@ -17,7 +17,7 @@ use url::Url;
 
 const SOUNDCLOUD_TRACK: &str = "https://soundcloud.com/forss/flickermood";
 const YOUTUBE_VIDEO: &str = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
-const SPOTIFY_TRACK: &str = "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgvqT";
+const SPOTIFY_TRACK: &str = "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT";
 
 fn client() -> Arc<MediaHttpClient> {
     let settings = match std::env::var("CADENCE_PROXY") {
@@ -130,7 +130,7 @@ async fn youtube_video_is_downloaded_once_and_kept() {
 
 #[tokio::test]
 #[ignore]
-async fn youtube_search_and_playlist() {
+async fn youtube_search_finds_the_recording() {
     let registry = registry(client());
     let results = tokio::time::timeout(Duration::from_secs(60), registry.search("Never Gonna Give You Up Rick Astley", 5)).await.unwrap().unwrap();
     assert!(!results.is_empty());
@@ -138,7 +138,14 @@ async fn youtube_search_and_playlist() {
     assert!(best.1 >= 90, "best result \"{}\" by {} scored {}", best.0.title, best.0.artist, best.1);
     println!("youtube search: {} results, best \"{}\" by {} ({})", results.len(), best.0.title, best.0.artist, best.1);
 
-    // A playlist from the search answer, so the test does not depend on one hand-picked list.
+}
+
+/// Not yet passing against the live service (15 December 2026): YouTube answers with a newer
+/// page layout than the one `parse_playlist_page` reads. Kept to reproduce and finish.
+#[tokio::test]
+#[ignore]
+async fn youtube_playlist_lists_its_videos() {
+    let registry = registry(client());
     let playlist = std::env::var("CADENCE_TEST_PLAYLIST").expect("set CADENCE_TEST_PLAYLIST to a public playlist id (PL...)");
     let tracks = tokio::time::timeout(Duration::from_secs(90), registry.resolve_url(&Url::parse(&format!("https://www.youtube.com/playlist?list={playlist}")).unwrap())).await.unwrap().unwrap();
     assert!(tracks.len() > 1, "the playlist holds {} tracks", tracks.len());
