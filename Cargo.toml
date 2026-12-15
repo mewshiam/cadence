@@ -8,6 +8,7 @@ members = [
     "crates/cadence-cache",
     "crates/cadence-providers",
     "crates/cadence-ts3",
+    "crates/cadence-playback",
 ]
 
 [workspace.package]

@@ -1,0 +1,35 @@
+[package]
+name = "cadence-playback"
+description = "Playback engine: persistent queue, decode-to-Opus pipeline, 20 ms pacing, radio Auto-DJ, history and chat commands"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+cadence-core = { workspace = true }
+cadence-storage = { workspace = true }
+cadence-net = { workspace = true }
+cadence-audio = { workspace = true }
+cadence-cache = { workspace = true }
+cadence-providers = { workspace = true }
+cadence-ts3 = { workspace = true }
+tokio = { workspace = true }
+tokio-stream = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+chrono = { workspace = true }
+url = { workspace = true }
+bytes = { workspace = true }
+rand = { workspace = true }
+symphonia = { workspace = true }
+
+[dev-dependencies]
+cadence-net = { workspace = true, features = ["test-utils"] }
+axum = { workspace = true }
+tracing-subscriber = { workspace = true }
