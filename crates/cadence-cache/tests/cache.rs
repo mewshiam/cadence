@@ -146,6 +146,23 @@ async fn start_server() -> Server {
                     }
                 }
             }),
+        )
+        .route(
+            "/part/{index}",
+            get({
+                let count = count.clone();
+                let wav = wav.clone();
+                move |axum::extract::Path(index): axum::extract::Path<usize>| {
+                    let count = count.clone();
+                    let wav = wav.clone();
+                    async move {
+                        count();
+                        let size = wav.len().div_ceil(3);
+                        let part = wav[index * size..((index + 1) * size).min(wav.len())].to_vec();
+                        ([(header::CONTENT_TYPE, "video/mp4")], part)
+                    }
+                }
+            }),
         );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -158,7 +175,20 @@ fn direct_client() -> Arc<MediaHttpClient> {
 }
 
 fn request(url: Url, key: &str) -> FetchRequest {
-    FetchRequest { key: key.to_string(), url, headers: vec![], extension: "wav".into(), provider: "test".into(), title: Some(format!("Track {key}")) }
+    FetchRequest { key: key.to_string(), url, headers: vec![], extension: "wav".into(), provider: "test".into(), title: Some(format!("Track {key}")), segments: vec![] }
+}
+
+/// A request whose audio arrives as a list of files (an on-demand HLS track).
+fn segmented_request(server: &Server, key: &str, parts: usize) -> FetchRequest {
+    FetchRequest {
+        key: key.to_string(),
+        url: server.url("/playlist.m3u8"),
+        headers: vec![],
+        extension: "mp4".into(),
+        provider: "test".into(),
+        title: None,
+        segments: (0..parts).map(|index| server.url(&format!("/part/{index}"))).collect(),
+    }
 }
 
 async fn read_all(media: CachedMedia) -> io::Result<Vec<u8>> {
@@ -437,6 +467,52 @@ async fn startup_removes_leftover_partial_downloads() {
     std::fs::create_dir_all(dir.join("tmp")).unwrap();
     std::fs::write(dir.join("tmp").join("abc.part"), b"leftover").unwrap();
     let cache = AudioCache::new(&dir, direct_client(), CacheLimits::default()).unwrap();
+    wait_tmp_empty(&cache).await;
+    assert_eq!(cache.stats().unwrap().entries, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn segmented_downloads_are_stored_as_one_file() {
+    let server = start_server().await;
+    let cache = AudioCache::new(temp_dir("segments"), direct_client(), CacheLimits::default()).unwrap();
+    let request = segmented_request(&server, "soundcloud:293", 3);
+
+    let media = cache.open(request.clone()).await.unwrap();
+    assert_eq!(read_all(media).await.unwrap(), server.wav, "the parts are written in order");
+    wait_cached(&cache, "soundcloud:293").await;
+    assert_eq!(server.requests(), 3, "only the parts are requested, never the playlist");
+
+    let media = cache.open(request).await.unwrap();
+    assert!(media.info.cached, "the second play comes from the cache");
+    assert_eq!(read_all(media).await.unwrap(), server.wav);
+    assert_eq!(server.requests(), 3, "only the three parts were ever requested");
+    let listed = cache.list().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].extension, "mp4");
+    assert_eq!(listed[0].bytes, server.wav.len() as u64);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn segmented_downloads_are_streamed_when_the_cache_is_off() {
+    let server = start_server().await;
+    let limits = CacheLimits { enabled: false, ..CacheLimits::default() };
+    let cache = AudioCache::new(temp_dir("segments-off"), direct_client(), limits).unwrap();
+    let media = cache.open(segmented_request(&server, "soundcloud:293", 3)).await.unwrap();
+    assert!(!media.info.cached);
+    assert_eq!(read_all(media).await.unwrap(), server.wav);
+    assert_eq!(cache.stats().unwrap().entries, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broken_part_leaves_no_entry() {
+    let server = start_server().await;
+    let cache = AudioCache::new(temp_dir("segments-broken"), direct_client(), CacheLimits::default()).unwrap();
+    let mut request = segmented_request(&server, "soundcloud:broken", 3);
+    request.segments[1] = server.url("/missing");
+    let media = cache.open(request).await.unwrap();
+    let error = read_all(media).await.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    assert!(error.to_string().contains("/missing"), "{error}");
     wait_tmp_empty(&cache).await;
     assert_eq!(cache.stats().unwrap().entries, 0);
 }

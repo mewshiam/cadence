@@ -6,6 +6,7 @@ members = [
     "crates/cadence-net",
     "crates/cadence-audio",
     "crates/cadence-cache",
+    "crates/cadence-providers",
 ]
 
 [workspace.package]
@@ -79,7 +80,6 @@ symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4", "ogg", "vorbi
 rusty-opus = "1"
 rubato = "0.16"
 
-rusty_ytdl = "0.7"
 boa_engine = "0.19"
 regex = "1"
 quick-xml = "0.37"

@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use cadence_audio::{HttpRangeSource, StreamMediaSource};
 use cadence_core::{Error, Result};
-use cadence_net::{redact, MediaHttpClient};
+use cadence_net::{redact, ByteStream, MediaHttpClient};
 use futures::StreamExt;
 use sha2::{Digest, Sha256};
 use symphonia::core::io::MediaSource;
@@ -154,6 +154,8 @@ pub enum DownloadMode {
 pub struct Download {
     client: Arc<MediaHttpClient>,
     url: Url,
+    /// Files fetched in order into one entry; empty for a single-file download.
+    segments: Vec<Url>,
     headers: Vec<(String, String)>,
     /// Plain file: every write completes before the reader is told about the bytes, which an
     /// asynchronously buffering file would not guarantee.
@@ -164,6 +166,8 @@ pub struct Download {
     /// Files above this size are not kept (0 keeps every size).
     max_file_bytes: u64,
     mode: DownloadMode,
+    /// Bytes of all parts written so far.
+    written: u64,
 }
 
 impl Download {
@@ -171,6 +175,7 @@ impl Download {
     pub fn new(
         client: Arc<MediaHttpClient>,
         url: Url,
+        segments: Vec<Url>,
         headers: Vec<(String, String)>,
         file: File,
         shared: Arc<DownloadShared>,
@@ -179,7 +184,7 @@ impl Download {
         max_file_bytes: u64,
         mode: DownloadMode,
     ) -> Self {
-        Self { client, url, headers, file: Some(file), shared, paths, meta, max_file_bytes, mode }
+        Self { client, url, segments, headers, file: Some(file), shared, paths, meta, max_file_bytes, mode, written: 0 }
     }
 
     /// Download the whole file. On success the file has been moved into the cache (or removed
@@ -204,6 +209,7 @@ impl Download {
     async fn write_chunk(&mut self, chunk: &[u8]) -> Result<()> {
         let mut file = self.file.take().ok_or_else(|| Error::Internal("download file already closed".into()))?;
         let data = chunk.to_vec();
+        let length = data.len();
         let written = tokio::task::spawn_blocking(move || {
             let result = file.write_all(&data);
             (file, result)
@@ -211,56 +217,114 @@ impl Download {
         .await
         .map_err(|e| Error::Internal(format!("download writer stopped: {e}")))?;
         self.file = Some(written.0);
-        written.1.map_err(Error::Io)
+        written.1.map_err(Error::Io)?;
+        self.written += length as u64;
+        self.shared.progress(self.written);
+        Ok(())
     }
 
-    async fn download(&mut self) -> Result<DownloadOutcome> {
-        let headers: Vec<(&str, &str)> = self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        let response = self.client.open_stream(&self.url, &headers).await?;
+    /// Copy one response into the file; returns how many bytes it held.
+    async fn copy_response(&mut self, url: &Url, response: reqwest::Response, hasher: &mut Sha256, keep: &mut bool) -> Result<u64> {
         let total = response.content_length();
-        let mut keep = self.max_file_bytes == 0 || total.is_none_or(|total| total <= self.max_file_bytes);
-        if !keep && self.mode == DownloadMode::Background {
-            return Ok(DownloadOutcome::TooLarge { bytes: total.unwrap_or(0) });
-        }
-        self.shared.lock().total = total;
-
         let mut stream = response.bytes_stream();
-        let mut hasher = Sha256::new();
-        let mut written: u64 = 0;
+        let mut part_written: u64 = 0;
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| Error::Network(format!("download of {} was interrupted after {written} bytes: {e}", redact(&self.url.to_string()))))?;
-            if !chunk.is_empty() && total == Some(written) {
-                return Err(Error::Network(format!("{} sent more data than it announced", redact(&self.url.to_string()))));
+            let chunk = chunk.map_err(|e| Error::Network(format!("download of {} was interrupted after {part_written} bytes: {e}", redact(&url.to_string()))))?;
+            if !chunk.is_empty() && total == Some(part_written) {
+                return Err(Error::Network(format!("{} sent more data than it announced", redact(&url.to_string()))));
             }
             self.write_chunk(&chunk).await?;
             hasher.update(&chunk);
-            written += chunk.len() as u64;
-            self.shared.progress(written);
-            if keep && self.max_file_bytes > 0 && written > self.max_file_bytes {
-                keep = false;
+            part_written += chunk.len() as u64;
+            if *keep && self.max_file_bytes > 0 && self.written > self.max_file_bytes {
+                *keep = false;
                 if self.mode == DownloadMode::Background {
-                    return Ok(DownloadOutcome::TooLarge { bytes: written });
+                    return Ok(part_written);
                 }
             }
         }
         if let Some(total) = total {
-            if written != total {
-                return Err(Error::Network(format!("{} sent {written} of {total} bytes", redact(&self.url.to_string()))));
+            if part_written != total {
+                return Err(Error::Network(format!("{} sent {part_written} of {total} bytes", redact(&url.to_string()))));
+            }
+        }
+        Ok(part_written)
+    }
+
+    async fn download(&mut self) -> Result<DownloadOutcome> {
+        let headers = self.headers.clone();
+        let parts: Vec<Url> = if self.segments.is_empty() { vec![self.url.clone()] } else { self.segments.clone() };
+        let mut hasher = Sha256::new();
+        let mut keep = true;
+        for part in &parts {
+            let refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let response = self.client.open_stream(part, &refs).await?;
+            // A single file that is known to be too large is refused before it is read; the
+            // parts of a segmented download only add up while they arrive.
+            if parts.len() == 1 {
+                let total = response.content_length();
+                keep = self.max_file_bytes == 0 || total.is_none_or(|total| total <= self.max_file_bytes);
+                self.shared.lock().total = total;
+            }
+            self.copy_response(part, response, &mut hasher, &mut keep).await?;
+            if !keep && self.mode == DownloadMode::Background {
+                let _ = std::fs::remove_file(&self.shared.tmp_path);
+                return Ok(DownloadOutcome::TooLarge { bytes: self.written });
             }
         }
 
         if !keep {
             // Played from the temporary file, which goes away once the last reader closes it.
             let _ = std::fs::remove_file(&self.shared.tmp_path);
-            return Ok(DownloadOutcome::TooLarge { bytes: written });
+            return Ok(DownloadOutcome::TooLarge { bytes: self.written });
         }
         std::fs::create_dir_all(&self.paths.dir)?;
         entry::replace_file(&self.shared.tmp_path, &self.paths.data)?;
-        self.meta.bytes = written;
+        self.meta.bytes = self.written;
         self.meta.sha256 = hex::encode(hasher.finalize());
         entry::write_meta(&self.paths, &self.meta)?;
-        Ok(DownloadOutcome::Stored { bytes: written })
+        Ok(DownloadOutcome::Stored { bytes: self.written })
     }
+}
+
+/// Stream the parts of a segmented download in order without storing anything.
+pub async fn open_segments_uncached(client: Arc<MediaHttpClient>, segments: Vec<Url>, headers: Vec<(String, String)>) -> Result<Box<dyn MediaSource>> {
+    struct Parts {
+        client: Arc<MediaHttpClient>,
+        headers: Vec<(String, String)>,
+        remaining: std::vec::IntoIter<Url>,
+        current: Option<ByteStream>,
+    }
+    let parts = Parts { client, headers, remaining: segments.into_iter(), current: None };
+    let stream = futures::stream::unfold(parts, |mut parts| async move {
+        loop {
+            let chunk = match parts.current.as_mut() {
+                Some(current) => current.next().await,
+                None => None,
+            };
+            match chunk {
+                Some(Ok(bytes)) => return Some((Ok(bytes), parts)),
+                Some(Err(error)) => return Some((Err(error), parts)),
+                None => {}
+            }
+            parts.current = None;
+            match parts.remaining.next() {
+                Some(url) => {
+                    let headers: Vec<(&str, &str)> = parts.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                    match parts.client.open_stream(&url, &headers).await {
+                        Ok(response) => {
+                            let label = redact(&url.to_string());
+                            let body = response.bytes_stream().map(move |chunk| chunk.map_err(|e| Error::Network(format!("download of {label} was interrupted: {e}"))));
+                            parts.current = Some(Box::pin(body));
+                        }
+                        Err(error) => return Some((Err(error), parts)),
+                    }
+                }
+                None => return None,
+            }
+        }
+    });
+    Ok(Box::new(StreamMediaSource::new(Box::pin(stream))))
 }
 
 /// Stream a file without storing it: range requests when the server supports them (seekable,

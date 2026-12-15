@@ -255,6 +255,7 @@ mod tests {
             url: format!("https://example.com/{id}.mp3"),
             artwork_url: None,
             live: false,
+            content_type: None,
         }
     }
 

@@ -75,6 +75,10 @@ pub struct Track {
     /// Live stream (radio) flag.
     #[serde(default)]
     pub live: bool,
+    /// Content type the link served when it was resolved (direct links), so the stored
+    /// file keeps the right extension whatever the link says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
 }
 
 impl Track {

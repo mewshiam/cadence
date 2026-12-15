@@ -72,6 +72,9 @@ pub struct FetchRequest {
     pub extension: String,
     pub provider: String,
     pub title: Option<String>,
+    /// Files to download in order into one entry (an on-demand HLS track: its init segment,
+    /// then every media fragment). Empty for a single file; `url` is then only used in messages.
+    pub segments: Vec<Url>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -289,7 +292,7 @@ impl AudioCache {
             created: now,
             last_access: now,
         };
-        let download = download::Download::new(self.inner.client.clone(), req.url.clone(), req.headers.clone(), file, shared.clone(), paths, meta, limits.max_file_bytes, mode);
+        let download = download::Download::new(self.inner.client.clone(), req.url.clone(), req.segments.clone(), req.headers.clone(), file, shared.clone(), paths, meta, limits.max_file_bytes, mode);
         Ok((download, shared))
     }
 
@@ -298,7 +301,11 @@ impl AudioCache {
     pub async fn open(&self, req: FetchRequest) -> Result<CachedMedia> {
         let extension = entry::sanitize_extension(&req.extension);
         if !self.limits().enabled {
-            let source = download::open_uncached(self.inner.client.clone(), req.url.clone(), req.headers.clone()).await?;
+            let source = if req.segments.is_empty() {
+                download::open_uncached(self.inner.client.clone(), req.url.clone(), req.headers.clone()).await?
+            } else {
+                download::open_segments_uncached(self.inner.client.clone(), req.segments.clone(), req.headers.clone()).await?
+            };
             let bytes = source.byte_len();
             return Ok(CachedMedia {
                 info: MediaInfo { source_key: req.key, path: None, extension, title: req.title, bytes, cached: false },

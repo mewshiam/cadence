@@ -241,6 +241,7 @@ mod tests {
             url: format!("https://www.youtube.com/watch?v={id}"),
             artwork_url: None,
             live: false,
+            content_type: None,
         }
     }
 
