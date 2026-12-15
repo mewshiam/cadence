@@ -236,6 +236,8 @@ impl Settings {
         self.queue.per_user_limit = self.queue.per_user_limit.clamp(1, 1000);
         self.automation.cache_max_age_hours = self.automation.cache_max_age_hours.clamp(1, 8760);
         self.automation.cache_max_size_mib = self.automation.cache_max_size_mib.clamp(16, 102_400);
+        self.automation.cache_max_file_mib = self.automation.cache_max_file_mib.min(16_384);
+        self.automation.prefetch_upcoming = self.automation.prefetch_upcoming.min(50);
         self.automation.empty_channel_grace_seconds = self.automation.empty_channel_grace_seconds.min(86_400);
     }
 }
@@ -261,6 +263,8 @@ const NUMERIC_RANGES: &[(&str, f64, f64)] = &[
     ("queue.per_user_limit", 1.0, 1000.0),
     ("automation.cache_max_age_hours", 1.0, 8760.0),
     ("automation.cache_max_size_mib", 16.0, 102_400.0),
+    ("automation.cache_max_file_mib", 0.0, 16_384.0),
+    ("automation.prefetch_upcoming", 0.0, 50.0),
     ("automation.empty_channel_grace_seconds", 0.0, 86_400.0),
 ];
 
@@ -574,10 +578,16 @@ pub struct AutomationSettings {
     pub auto_connect: bool,
     /// Restore the queue from the database on start.
     pub restore_queue: bool,
-    /// Delete cached downloads older than this many hours (0 disables).
+    /// Delete cached downloads that have not been used for this many hours (minimum 1).
     pub cache_max_age_hours: u32,
-    /// Maximum size of the media cache in MiB.
+    /// Maximum size of the media cache in MiB; the least recently used files are removed first.
     pub cache_max_size_mib: u32,
+    /// Keep downloaded audio on disk so it plays again without a new download.
+    pub cache_enabled: bool,
+    /// Files larger than this many MiB are played but not kept (0 keeps every size).
+    pub cache_max_file_mib: u32,
+    /// Upcoming queue entries downloaded in the background so they start instantly (0 disables).
+    pub prefetch_upcoming: usize,
     /// Seconds without listeners before pausing.
     pub empty_channel_grace_seconds: u64,
 }
@@ -592,6 +602,9 @@ impl Default for AutomationSettings {
             restore_queue: true,
             cache_max_age_hours: 72,
             cache_max_size_mib: 512,
+            cache_enabled: true,
+            cache_max_file_mib: 128,
+            prefetch_upcoming: 2,
             empty_channel_grace_seconds: 60,
         }
     }

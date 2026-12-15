@@ -114,8 +114,8 @@ const WINDOW: u64 = 256 * 1024;
 impl HttpRangeSource {
     /// Open the URL and learn its length with a 1-byte range request.
     pub async fn open(client: Arc<MediaHttpClient>, url: Url, headers: Vec<(String, String)>) -> Result<Self> {
-        let refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        let response = client.get_with_headers(&url, &[("Range", "bytes=0-0"), ("Accept", "*/*")]).await?;
+        let probe: Vec<(&str, &str)> = std::iter::once(("Range", "bytes=0-0")).chain(headers.iter().map(|(k, v)| (k.as_str(), v.as_str()))).collect();
+        let response = client.get_with_headers(&url, &probe).await?;
         let status = response.status();
         if !(status.is_success() || status.as_u16() == 206) {
             return Err(Error::Network(format!("{} responded {}", redact(&url.to_string()), status)));
@@ -124,7 +124,6 @@ impl HttpRangeSource {
             Some(range) => range.rsplit('/').next().and_then(|total| total.parse().ok()).ok_or_else(|| Error::Audio("server sent an unusable Content-Range".into()))?,
             None => response.content_length().ok_or_else(|| Error::Audio(format!("{} does not report a length and cannot be seeked", redact(&url.to_string()))))?,
         };
-        let _ = refs;
         Ok(Self { client, url, headers, length, position: 0, buffer: BytesMut::new(), buffer_start: 0, window: WINDOW, handle: tokio::runtime::Handle::current() })
     }
 

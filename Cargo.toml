@@ -5,6 +5,7 @@ members = [
     "crates/cadence-storage",
     "crates/cadence-net",
     "crates/cadence-audio",
+    "crates/cadence-cache",
 ]
 
 [workspace.package]
@@ -20,6 +21,7 @@ cadence-core = { path = "crates/cadence-core" }
 cadence-storage = { path = "crates/cadence-storage" }
 cadence-net = { path = "crates/cadence-net" }
 cadence-audio = { path = "crates/cadence-audio" }
+cadence-cache = { path = "crates/cadence-cache" }
 cadence-providers = { path = "crates/cadence-providers" }
 cadence-ts3 = { path = "crates/cadence-ts3" }
 cadence-playback = { path = "crates/cadence-playback" }
@@ -102,6 +104,9 @@ panic = "unwind"
 [profile.dev]
 # Audio/codec code is exercised in tests; keep test runtimes reasonable.
 opt-level = 1
+# No DWARF in development builds: test binaries shrink from ~160 MB to a few MB,
+# which matters on small disks. Panic messages keep their file and line numbers.
+debug = 0
 
 [profile.dev.package."*"]
 opt-level = 2

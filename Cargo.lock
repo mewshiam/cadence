@@ -270,6 +270,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadence-cache"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "cadence-audio",
+ "cadence-core",
+ "cadence-net",
+ "futures",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "symphonia",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "cadence-core"
 version = "0.2.0"
 dependencies = [

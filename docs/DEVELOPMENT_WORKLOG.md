@@ -59,11 +59,46 @@ through the proxy in 256 KiB windows; `StreamMediaSource` adapts live streams.
 AAC, OGG Vorbis, Ogg Opus, WAV stereo/mono, FLAC, WebM Opus) and checks that the 440 Hz
 reference tone dominates, and three round-trip tests (SNR 38.8 dB, seeking, unseekable streams).
 
+### cadence-cache
+Requested after the first four crates: "make it that the audios get cached for later".
+`AudioCache` downloads a provider's stream once through `MediaHttpClient::open_stream` (a
+long download without the 30 s total timeout of ordinary requests, cut by a 30 s read
+timeout when the server stalls) into `cache/tmp`, then moves it into `cache/media/<shard>/`
+with a JSON sidecar (source key, provider, title, container, length, SHA-256, timestamps).
+The decoder reads the temporary file while it is still being written (`DownloadingSource`
+waits on a condition variable for bytes that are not there yet) and only a complete file
+becomes a cache entry, so a partial download can never be mistaken for a whole track. A
+download that fails reports its error to the reader instead of an end-of-file, and the
+temporary file is removed. Hits are served from disk without any network request; entries
+whose length no longer matches their metadata are downloaded again, and `audit()` re-hashes
+every entry to find silent corruption. Limits come from the automation settings: a size cap
+with least-recently-used eviction, an age limit, and a per-file limit above which files are
+played but not kept; entries that are playing are never evicted. `prefetch()` downloads
+upcoming queue entries ahead of time. With the cache disabled, files stream through
+`HttpRangeSource` (or `StreamMediaSource` for servers without range support) and nothing is
+written. `MediaHttpClient::open_stream` and the read timeout were added for this crate.
+
+Two defects found by the tests and fixed: a `match` on a `MutexGuard` temporary re-locked
+the in-flight map inside its own `None` arm (deadlock on every cache miss), and
+`tokio::fs::File::write_all` returned before the bytes reached the file, so readers saw an
+early end-of-file; the downloader now writes a plain file from the blocking pool.
+16 tests: download once and hit from disk, decode a cached WAV, playback before the
+download finishes, damaged entry re-downloaded, dead proxy reported without contacting the
+origin, interrupted download not cached, LRU eviction with in-use protection, age limit,
+oversized file played but not kept, prefetch, disabled cache, list/audit/remove/clear,
+leftover temporary files removed at startup.
+
+Build note: the sandbox disk filled up with 4.4 GB of build output (160 MB test binaries);
+the dev profile now builds without DWARF (`debug = 0`), which keeps the binaries small while
+panic messages keep file and line numbers.
+
 ## Known limitations at this point
 
 - The WebM path cannot seek (live WebM has no index); seeking is available for every other format.
 - The resampler's flush adds up to two chunks (about 40 ms) of silence at the end of a track.
 - YouTube provider behaviour is designed but not implemented; the sandbox IP cannot verify playback.
+- The cache is not yet connected to a player: providers and playback (next phases) call
+  `AudioCache::open`/`prefetch` and the dashboard will expose its statistics and `clear`.
 
 ## Not started
 

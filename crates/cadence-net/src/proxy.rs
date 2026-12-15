@@ -79,6 +79,8 @@ impl MediaHttpClient {
             // Never consult HTTP_PROXY / HTTPS_PROXY / NO_PROXY / system settings.
             .no_proxy()
             .connect_timeout(Duration::from_secs(15))
+            // Cuts connections that stop delivering data (media downloads have no total timeout).
+            .read_timeout(Duration::from_secs(30))
             .user_agent(USER_AGENT)
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= 5 {
@@ -242,6 +244,37 @@ impl MediaHttpClient {
             return Error::Proxy(message);
         }
         Error::Network(format!("request to {} failed: {detail}", redact(&url.to_string())))
+    }
+
+    /// Start a long download (a whole audio file) through the proxy route.
+    ///
+    /// Unlike [`Self::get_with_headers`] the request has no total timeout, because media files of
+    /// several minutes are expected; a connection that stops delivering data is cut by the
+    /// client's read timeout instead. There are no automatic retries: a partly consumed body
+    /// cannot be replayed, so the caller restarts the whole download.
+    pub async fn open_stream(&self, url: &Url, headers: &[(&str, &str)]) -> Result<reqwest::Response> {
+        if self.ssrf_check {
+            crate::ssrf::check_url(url, self.settings.enabled && self.settings.remote_dns).await?;
+        }
+        let started = Instant::now();
+        let mut builder = self.http.get(url.clone());
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        let response = builder.send().await.map_err(|e| self.classify(&e, url))?;
+        let status = response.status();
+        if status == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+            let message = format!("the proxy at {} requires authentication that was not accepted", self.settings.endpoint);
+            self.monitor.record_failure(message.clone());
+            return Err(Error::Proxy(message));
+        }
+        if !status.is_success() {
+            return Err(Error::Network(format!("{} responded {}", redact(&url.to_string()), status)));
+        }
+        if self.settings.enabled {
+            self.monitor.record_success(Some(started.elapsed().as_millis()));
+        }
+        Ok(response)
     }
 
     /// Download a whole (small) resource such as artwork or a playlist.
