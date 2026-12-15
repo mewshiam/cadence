@@ -159,3 +159,43 @@ CSRF, rate limit, REST + WebSocket, log buffer), `cadence-dashboard` (18 section
 instance, DPAPI secrets, CLI), backups/restore API, update mechanism, soundboard, TTS,
 greetings, automation, plugin hooks, the license review, CI, config examples and the Windows
 installer/portable build. Nothing has been built or run on Windows yet.
+
+## Phase: playback engine (cadence-playback) — commit df97170 / 9c58b61
+
+The playback crate owns the queue with its rules (maximum length, per-user limit,
+duplicate detection), the decode-to-Opus pipeline paced at one 20 ms frame per 20 ms,
+pause/seek/skip/repeat/shuffle, cache-backed playback, live radio with Auto-DJ, history,
+restoring the track and queue after a restart, prefetching the next tracks, the `!` chat
+commands with permission checks and vote-to-skip, and the task that wires it all to the
+TeamSpeak engine.
+
+- A track counts as started when its first audio frame reaches the voice sink, so a track
+  that fails before that is never announced. A decoder or download error ends it as a
+  failure after one silent retry; three failed tracks in a row stop the player and keep
+  the rest of the queue.
+- A radio stream that ends is tuned in again unless it keeps failing.
+- The player state is published before each event, so a subscriber never sees a stale
+  status.
+- Tests: a local HTTP server plus a recording voice sink cover the cache hit on replay,
+  real-time pacing, pause/seek/skip, queue advance with repeat-all, radio Auto-DJ and
+  take-over, broken tracks and the chat command permissions. All six integration tests
+  and four unit tests pass, run single-threaded (they depend on real-time pacing).
+
+### Real TeamSpeak server integration
+
+The TeamSpeak 3 server 3.13.7 (sha256 775a5731a9809801e4c8f9066cd9bc562a1b368553139c1249f2a0740d50041e) runs locally
+on 127.0.0.1:9987. The `probe` example of cadence-ts3 connects the real engine to it:
+handshake, Connected event, `CanSendAudio(true)`, the bot in the client list, and the
+connection held for 15 seconds. `crates/cadence-ts3/tests/live.rs` runs the same flow as
+a test when `CADENCE_TS3_SERVER` is set, but it is flaky: the server refuses rapid
+re-connects from the same address (`ClientTooManyClonesConnected`, then a temporary
+antiflood ban), so between two runs a leftover clone blocks the test. The engine itself
+is proven by the probe; the automated live test needs either a fresh server per run or
+a longer reconnect window to be reliable.
+
+### Sandbox recovery note
+
+The sandbox was recycled during this phase: the working tree was rebuilt from
+`cadence-source-7a22d63.tar.gz` and re-committed as df97170, the Rust toolchain was
+reinstalled (1.100.1) and the cargo registry cache was repaired (666 broken sparse-index
+entries removed, half-extracted sources re-extracted).

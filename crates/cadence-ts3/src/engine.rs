@@ -436,7 +436,7 @@ async fn connected(
             Step::Command(None) => return Outcome::Shutdown,
             Step::Command(Some(command)) => pending.push_back(command),
             Step::Event(None) => {
-                tracing::info!("TeamSpeak connection closed");
+                tracing::info!(target: "cadence::ts3", "the event stream ended after {:?} of being connected", Utc::now().signed_duration_since(context.status.connected_since.unwrap_or_else(Utc::now)));
                 let _ = events.send(BotEvent::Disconnected { reason: "connection closed".to_string() });
                 return Outcome::Retry("connection closed".to_string());
             }
