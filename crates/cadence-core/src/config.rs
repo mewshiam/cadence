@@ -422,12 +422,18 @@ impl ProxySettings {
         } else {
             format!("[{endpoint}]")
         };
+        // SOCKS5 with remote DNS uses the `socks5h` scheme so the proxy resolves host names.
+        let scheme = match self.protocol {
+            ProxyProtocol::Socks5 if self.remote_dns => "socks5h",
+            other => other.scheme(),
+        };
         if !self.username.is_empty() || !self.password.is_empty() {
             let user = urlencoding_override(&self.username);
             let pass = urlencoding_override(&self.password);
-            Ok(format!("{}://{user}:{pass}@{}", self.protocol.scheme(), endpoint))
+            let credentials = if self.password.is_empty() { user } else { format!("{user}:{pass}") };
+            Ok(format!("{scheme}://{credentials}@{endpoint}"))
         } else {
-            Ok(format!("{}://{endpoint}", self.protocol.scheme()))
+            Ok(format!("{scheme}://{endpoint}"))
         }
     }
 }
@@ -747,7 +753,7 @@ mod tests {
     #[test]
     fn proxy_url_builds_with_and_without_credentials() {
         let mut p = ProxySettings::default();
-        assert_eq!(p.proxy_url().unwrap(), "socks5://127.0.0.1:10808");
+        assert_eq!(p.proxy_url().unwrap(), "socks5h://127.0.0.1:10808");
         p.protocol = ProxyProtocol::Http;
         p.username = "user@x".into();
         p.password = "p:w".into();
@@ -756,6 +762,12 @@ mod tests {
         assert_eq!(p.proxy_url().unwrap(), "http://user%40x:p%3Aw@[::1]");
         p.endpoint = "proxy.local:3128".into();
         assert_eq!(p.proxy_url().unwrap(), "http://user%40x:p%3Aw@proxy.local:3128");
+        let mut socks = ProxySettings::default();
+        assert_eq!(socks.proxy_url().unwrap(), "socks5h://127.0.0.1:10808");
+        socks.remote_dns = false;
+        assert_eq!(socks.proxy_url().unwrap(), "socks5://127.0.0.1:10808");
+        socks.username = "u".into();
+        assert_eq!(socks.proxy_url().unwrap(), "socks5://u@127.0.0.1:10808");
     }
 
     #[test]

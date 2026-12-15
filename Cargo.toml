@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/cadence-core",
     "crates/cadence-storage",
+    "crates/cadence-net",
 ]
 
 [workspace.package]
@@ -78,6 +79,7 @@ rubato = "0.16"
 rusty_ytdl = "0.7"
 boa_engine = "0.19"
 regex = "1"
+quick-xml = "0.37"
 
 sysinfo = "0.33"
 zip = { version = "2", default-features = false, features = ["deflate"] }

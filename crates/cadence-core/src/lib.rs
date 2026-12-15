@@ -7,7 +7,10 @@ pub mod error;
 pub mod models;
 pub mod permissions;
 
-pub use config::{BootstrapConfig, DataPaths, ProxyProtocol, Settings, DEFAULT_BIND, DEFAULT_PROXY_ENDPOINT, DEFAULT_TS3_PORT};
+pub use config::{
+    AudioSettings, AutomationSettings, BootstrapConfig, CommandSettings, DataPaths, ExtraSettings, ProviderSettings, ProxyProtocol,
+    ProxySettings, QueueSettings, RadioSettings, Settings, TsSettings, DEFAULT_BIND, DEFAULT_PROXY_ENDPOINT, DEFAULT_TS3_PORT,
+};
 pub use error::{Error, LogCategory, Result};
 pub use models::*;
 pub use permissions::{Actor, Permission, PermissionSet, Role, UserAccount, ROLE_ADMIN, ROLE_DJ, ROLE_LISTENER, ROLE_MODERATOR};
