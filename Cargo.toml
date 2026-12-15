@@ -1,0 +1,104 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/cadence-core",
+    "crates/cadence-storage",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.82"
+license = "MIT"
+authors = ["Cadence contributors"]
+repository = "https://github.com/mewshiam/cadence"
+
+[workspace.dependencies]
+cadence-core = { path = "crates/cadence-core" }
+cadence-storage = { path = "crates/cadence-storage" }
+cadence-net = { path = "crates/cadence-net" }
+cadence-audio = { path = "crates/cadence-audio" }
+cadence-providers = { path = "crates/cadence-providers" }
+cadence-ts3 = { path = "crates/cadence-ts3" }
+cadence-playback = { path = "crates/cadence-playback" }
+cadence-dashboard = { path = "crates/cadence-dashboard" }
+cadence-server = { path = "crates/cadence-server" }
+cadence-windows = { path = "crates/cadence-windows" }
+
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net", "fs", "signal", "process"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+futures = "0.3"
+async-trait = "0.1"
+
+axum = { version = "0.8", features = ["ws", "macros"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["trace"] }
+http = "1"
+http-body-util = "0.1"
+mime = "0.3"
+bytes = "1"
+
+leptos = "0.8"
+leptos_axum = "0.8"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Window", "Location", "EventSource", "MessageEvent", "WebSocket", "Blob", "FileReader", "File", "EventTarget", "Event", "ClipboardEvent", "Navigator", "History", "HtmlInputElement", "HtmlElement", "Element", "Document"] }
+js-sys = "0.3"
+gloo-net = "0.6"
+console_log = "1"
+wasm-logger = "0.2"
+
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "brotli", "stream", "socks", "rustls-tls"] }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+anyhow = "1"
+
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+tracing-appender = "0.2"
+
+uuid = { version = "1", features = ["v4", "serde"] }
+rand = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+sha2 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+url = "2"
+argon2 = "0.5"
+subtle = "2"
+urlencoding = "2"
+
+symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4", "ogg", "vorbis", "flac", "wav", "adpcm"] }
+rusty-opus = "1"
+rubato = "0.16"
+
+rusty_ytdl = "0.7"
+boa_engine = "0.19"
+regex = "1"
+
+sysinfo = "0.33"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+clap = { version = "4", features = ["derive"] }
+semver = "1"
+walkdir = "2"
+
+interprocess = { version = "2", features = ["async"] }
+windows-service = "0.7"
+windows = "0.58"
+windows-sys = "0.59"
+
+[profile.release]
+lto = "thin"
+codegen-units = 16
+strip = true
+panic = "unwind"
+
+[profile.dev]
+# Audio/codec code is exercised in tests; keep test runtimes reasonable.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
