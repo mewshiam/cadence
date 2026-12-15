@@ -7,6 +7,7 @@ members = [
     "crates/cadence-audio",
     "crates/cadence-cache",
     "crates/cadence-providers",
+    "crates/cadence-ts3",
 ]
 
 [workspace.package]
@@ -81,6 +82,10 @@ rusty-opus = "1"
 rubato = "0.16"
 
 boa_engine = "0.19"
+# Native TeamSpeak client protocol implementation, pinned to the revision validated in phase 1.
+tsclientlib = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5", default-features = false }
+tsproto-packets = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5" }
+tsproto-types = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5" }
 regex = "1"
 quick-xml = "0.37"
 
