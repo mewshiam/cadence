@@ -557,7 +557,7 @@ impl CommandHandler {
                 let (name, url) = argument.split_once(char::is_whitespace).ok_or_else(|| Error::InvalidInput("usage: !radio add <name> <url>".into()))?;
                 let url = url.trim().to_string();
                 if name.trim().is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
-                    return Err(Error::InvalidInput("a station needs a name and an http(s) stream URL".into()));
+                    return Err(Error::InvalidInput("usage: !radio add <name> <url> — a station needs a name and an http(s) stream URL".into()));
                 }
                 let station = RadioStation {
                     id: new_station_id(name),
@@ -698,6 +698,7 @@ mod tests {
         assert_eq!(parse("!repeat"), Some(ChatCommand::Repeat(None)));
         assert_eq!(parse("!playlist save Road trip"), Some(ChatCommand::Playlist(vec!["save".into(), "Road".into(), "trip".into()])));
         assert_eq!(parse("!radio add Jazz http://stream.example.com/jazz"), Some(ChatCommand::Radio(vec!["add".into(), "Jazz".into(), "http://stream.example.com/jazz".into()])));
+        assert_eq!(parse("!radio add Jazz"), Some(ChatCommand::Radio(vec!["add".into(), "Jazz".into()])));
         assert_eq!(parse("hello"), None);
         assert_eq!(parse("!unknown"), None);
         assert_eq!(super::parse("/", "!play x"), None, "another prefix ignores the line");

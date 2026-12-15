@@ -263,6 +263,8 @@ async fn pause_seek_and_skip_control_the_stream() {
     rig.player.seek(2_500).await.unwrap();
     wait_for(Duration::from_secs(3), "the seek", || rig.player.state().position_ms >= 2_500).await;
     assert!(rig.player.state().position_ms < 2_900, "seek landed at {}", rig.player.state().position_ms);
+    // The seek restarts the same track: its new start is announced before anything else.
+    assert!(matches!(next_signal(&mut events).await, PlayerEvent::TrackStarted { track, .. } if track.key() == tone.key()));
 
     rig.player.skip().await;
     let finished = next_signal(&mut events).await;
@@ -415,9 +417,9 @@ async fn chat_commands_follow_the_roles() {
     assert!(help.contains("!play") && help.contains("!skip") && !help.contains("!volume"), "{help}");
     assert_eq!(handler.handle(&listener, "!help radio", "channel").await[0], "Radio: !radio list, !radio play <name>, !radio stop, !radio add <name> <url>, !radio remove <name>.");
     assert_eq!(handler.handle(&listener, "!radio list", "channel").await, ["No radio stations saved. Add one with !radio add <name> <url>."]);
-    assert!(handler.handle(&listener, "!radio add Jazz", "channel").await[0].contains("usage"), "a station needs a URL");
     let saved = handler.handle(&admin, "!radio add Jazz https://stream.example.com/jazz", "channel").await;
     assert!(saved[0].starts_with("Saved the radio station Jazz (jazz-"), "{saved:?}");
+    assert!(handler.handle(&admin, "!radio add Jazz", "channel").await[0].contains("usage"), "a station needs a URL");
     assert_eq!(handler.handle(&listener, "!radio", "channel").await.len(), 2);
     assert!(handler.handle(&listener, "!radio add Rock https://stream.example.com/rock", "channel").await[0].starts_with("You cannot do that"));
 
