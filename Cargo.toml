@@ -4,6 +4,7 @@ members = [
     "crates/cadence-core",
     "crates/cadence-storage",
     "crates/cadence-net",
+    "crates/cadence-audio",
 ]
 
 [workspace.package]

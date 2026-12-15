@@ -22,5 +22,9 @@ bytes = { workspace = true }
 chrono = { workspace = true }
 quick-xml = { workspace = true }
 
+[features]
+# Exposes `MediaHttpClient::without_ssrf_check` for tests against loopback servers.
+test-utils = []
+
 [dev-dependencies]
 axum = { workspace = true }

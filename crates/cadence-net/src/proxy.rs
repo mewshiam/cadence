@@ -68,6 +68,7 @@ pub struct MediaHttpClient {
     monitor: ProxyMonitor,
     max_attempts: u32,
     probe_url: Url,
+    ssrf_check: bool,
 }
 
 impl MediaHttpClient {
@@ -107,7 +108,7 @@ impl MediaHttpClient {
         if !settings.enabled {
             tracing::warn!(target: "cadence::proxy", "proxy disabled: media requests will connect directly (explicit setting)");
         }
-        Ok(Self { http, settings: settings.clone(), monitor: ProxyMonitor::new(status), max_attempts: 3, probe_url: Url::parse(PROBE_URL).expect("constant URL") })
+        Ok(Self { http, settings: settings.clone(), monitor: ProxyMonitor::new(status), max_attempts: 3, probe_url: Url::parse(PROBE_URL).expect("constant URL"), ssrf_check: true })
     }
 
     /// Client for the proxy section of the runtime settings.
@@ -123,6 +124,14 @@ impl MediaHttpClient {
     /// Replace the probe endpoint (tests point it at a local server).
     pub fn with_probe_url(mut self, url: Url) -> Self {
         self.probe_url = url;
+        self
+    }
+
+    /// Skip the private-address check so tests can talk to servers on loopback.
+    #[cfg(feature = "test-utils")]
+    #[doc(hidden)]
+    pub fn without_ssrf_check(mut self) -> Self {
+        self.ssrf_check = false;
         self
     }
 
@@ -166,7 +175,9 @@ impl MediaHttpClient {
         build: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
         headers: &[(&str, &str)],
     ) -> Result<reqwest::Response> {
-        crate::ssrf::check_url(url, self.settings.enabled && self.settings.remote_dns).await?;
+        if self.ssrf_check {
+            crate::ssrf::check_url(url, self.settings.enabled && self.settings.remote_dns).await?;
+        }
         let mut last_error = None;
         for attempt in 1..=self.max_attempts {
             let started = Instant::now();

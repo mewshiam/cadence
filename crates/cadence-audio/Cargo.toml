@@ -1,0 +1,25 @@
+[package]
+name = "cadence-audio"
+description = "Audio engine: decoding, resampling, loudness, pure-Rust Opus encoding and 20 ms framing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+cadence-core = { workspace = true }
+cadence-net = { workspace = true }
+tokio = { workspace = true }
+futures = { workspace = true }
+symphonia = { workspace = true }
+rusty-opus = { workspace = true }
+rubato = { workspace = true }
+tracing = { workspace = true }
+bytes = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+cadence-net = { workspace = true, features = ["test-utils"] }
+axum = { workspace = true }
