@@ -303,6 +303,9 @@ async fn run(
                     Outcome::Reconfigure(settings) => {
                         apply_settings(&mut context, settings);
                         backoff.reset();
+                        // The server drops the old session when it acknowledges the
+                        // disconnect; without the acknowledgement give it a moment anyway.
+                        tokio::time::sleep(Duration::from_millis(300)).await;
                     }
                     Outcome::Shutdown => break,
                 }
@@ -312,6 +315,16 @@ async fn run(
                 context.status.last_error = Some(error.clone());
                 context.status.last_event = Some(error.clone());
                 let _ = events.send(BotEvent::Error(error));
+                // A session the server has not dropped yet needs time to expire; retrying at
+                // the normal pace would only collect failures (and an anti-flood ban).
+                if context
+                    .status
+                    .last_event
+                    .as_deref()
+                    .is_some_and(|e| e.contains("ClientTooManyClonesConnected"))
+                {
+                    tokio::time::sleep(CLONE_GRACE).await;
+                }
                 if !wait_before_retry(&mut backoff, &mut context, &mut commands, &status).await {
                     break;
                 }
@@ -538,14 +551,45 @@ async fn connected(
                     context.status.last_error = Some(error.clone());
                     let _ = events.send(BotEvent::Error(error));
                 }
-                CommandOutcome::Stop(reason) => return Outcome::Stop(reason),
-                CommandOutcome::Reconfigure(settings) => return Outcome::Reconfigure(settings),
+                CommandOutcome::Stop(reason) => {
+                    await_disconnect_ack(&mut connection).await;
+                    return Outcome::Stop(reason);
+                }
+                CommandOutcome::Reconfigure(settings) => {
+                    await_disconnect_ack(&mut connection).await;
+                    return Outcome::Reconfigure(settings);
+                }
             }
         }
         refresh(&connection, context);
         publish(status, &context.status);
     }
 }
+
+/// Waits until the server has acknowledged a disconnect that was just sent. Only then has it
+/// removed the old session; a new connection of the same identity made earlier is refused
+/// with `ClientTooManyClonesConnected`, and retrying that quickly can trip the server's
+/// anti-flood ban. Returns `false` when no acknowledgement arrived within three seconds.
+async fn await_disconnect_ack(connection: &mut Connection) -> bool {
+    let deadline = tokio::time::sleep(Duration::from_secs(3));
+    tokio::pin!(deadline);
+    let mut stream = connection.events();
+    loop {
+        tokio::select! {
+            item = stream.next() => match item {
+                None
+                | Some(Ok(StreamItem::DisconnectedTemporarily(_)))
+                | Some(Err(_)) => return true,
+                Some(Ok(_)) => {}
+            },
+            _ = &mut deadline => return false,
+        }
+    }
+}
+
+/// How long to wait before connecting again while the server still lists an earlier
+/// session of this identity.
+const CLONE_GRACE: Duration = Duration::from_secs(5);
 
 enum EventOutcome {
     Nothing,

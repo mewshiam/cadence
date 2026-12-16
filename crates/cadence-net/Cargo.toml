@@ -28,3 +28,5 @@ test-utils = []
 
 [dev-dependencies]
 axum = { workspace = true }
+# The crate's own tests use the loopback helpers of the test-utils feature.
+cadence-net = { path = ".", features = ["test-utils"] }

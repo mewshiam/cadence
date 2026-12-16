@@ -7,7 +7,7 @@
 //! not use this crate at all (see `cadence-ts3`), and the dashboard only listens locally.
 
 use std::error::Error as _;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use cadence_core::{Error, ProxySettings, ProxyStatus, Result, Settings};
@@ -40,6 +40,24 @@ impl ProxyMonitor {
         self.state.borrow().clone()
     }
 
+    /// The proxy settings changed: describe the new route until it has been probed.
+    fn reconfigured(&self, settings: &ProxySettings) {
+        self.state.send_modify(|status| {
+            status.enabled = settings.enabled;
+            status.endpoint = settings.endpoint.clone();
+            status.protocol = settings.protocol.as_str().to_string();
+            status.ok = !settings.enabled;
+            status.message = if settings.enabled {
+                "settings changed, proxy not checked yet".into()
+            } else {
+                "proxy disabled in settings: media connects directly".into()
+            };
+            status.latency_ms = None;
+            status.last_checked = None;
+            status.consecutive_failures = 0;
+        });
+    }
+
     fn record_success(&self, latency_ms: Option<u128>) {
         self.state.send_modify(|status| {
             status.ok = true;
@@ -62,11 +80,54 @@ impl ProxyMonitor {
     }
 }
 
-/// HTTP client whose only route is the configured proxy.
-#[derive(Clone)]
-pub struct MediaHttpClient {
+/// An HTTP client together with the proxy settings it was built for. Both are replaced
+/// together, so a request never mixes a client with settings it was not built for.
+struct Route {
     http: reqwest::Client,
     settings: ProxySettings,
+}
+
+/// Build the HTTP client for a proxy configuration.
+fn build_http(settings: &ProxySettings) -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        // Never consult HTTP_PROXY / HTTPS_PROXY / NO_PROXY / system settings.
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(15))
+        // Cuts connections that stop delivering data (media downloads have no total timeout).
+        .read_timeout(Duration::from_secs(30))
+        .user_agent(USER_AGENT)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                attempt.error("too many redirects")
+            } else if let Err(e) = crate::ssrf::check_url_literal(attempt.url()) {
+                attempt.error(e.to_string())
+            } else {
+                attempt.follow()
+            }
+        }));
+    if settings.enabled {
+        let proxy_url = settings.proxy_url()?;
+        let proxy = reqwest::Proxy::all(&proxy_url).map_err(|e| {
+            Error::Proxy(format!(
+                "invalid proxy configuration `{}`: {e}",
+                redact(&proxy_url)
+            ))
+        })?;
+        builder = builder.proxy(proxy);
+    }
+    builder
+        .build()
+        .map_err(|e| Error::Proxy(format!("cannot create the media HTTP client: {e}")))
+}
+
+/// HTTP client whose only route is the configured proxy.
+///
+/// The route can be replaced at runtime with [`Self::reconfigure`]; every clone of the client
+/// (providers, cache, artwork, radio, updates) then uses the new proxy for the requests that
+/// start afterwards.
+#[derive(Clone)]
+pub struct MediaHttpClient {
+    route: Arc<RwLock<Route>>,
     monitor: ProxyMonitor,
     max_attempts: u32,
     probe_url: Url,
@@ -77,35 +138,7 @@ impl MediaHttpClient {
     /// Build the client from the proxy settings. Schemes: `socks5h` resolves names on the proxy
     /// (remote DNS), `socks5` resolves locally; `http`/`https` proxies support basic authentication.
     pub fn new(settings: &ProxySettings) -> Result<Self> {
-        let mut builder = reqwest::Client::builder()
-            // Never consult HTTP_PROXY / HTTPS_PROXY / NO_PROXY / system settings.
-            .no_proxy()
-            .connect_timeout(Duration::from_secs(15))
-            // Cuts connections that stop delivering data (media downloads have no total timeout).
-            .read_timeout(Duration::from_secs(30))
-            .user_agent(USER_AGENT)
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.previous().len() >= 5 {
-                    attempt.error("too many redirects")
-                } else if let Err(e) = crate::ssrf::check_url_literal(attempt.url()) {
-                    attempt.error(e.to_string())
-                } else {
-                    attempt.follow()
-                }
-            }));
-        if settings.enabled {
-            let proxy_url = settings.proxy_url()?;
-            let proxy = reqwest::Proxy::all(&proxy_url).map_err(|e| {
-                Error::Proxy(format!(
-                    "invalid proxy configuration `{}`: {e}",
-                    redact(&proxy_url)
-                ))
-            })?;
-            builder = builder.proxy(proxy);
-        }
-        let http = builder
-            .build()
-            .map_err(|e| Error::Proxy(format!("cannot create the media HTTP client: {e}")))?;
+        let http = build_http(settings)?;
         let status = ProxyStatus {
             enabled: settings.enabled,
             endpoint: settings.endpoint.clone(),
@@ -124,13 +157,48 @@ impl MediaHttpClient {
             tracing::warn!(target: "cadence::proxy", "proxy disabled: media requests will connect directly (explicit setting)");
         }
         Ok(Self {
-            http,
-            settings: settings.clone(),
+            route: Arc::new(RwLock::new(Route {
+                http,
+                settings: settings.clone(),
+            })),
             monitor: ProxyMonitor::new(status),
             max_attempts: 3,
             probe_url: Url::parse(PROBE_URL).expect("constant URL"),
             ssrf_check: true,
         })
+    }
+
+    /// Switch to other proxy settings with immediate effect. A download that is already running
+    /// finishes on the route it started with; nothing else is rebuilt, so the change costs no
+    /// restart. An invalid configuration is rejected and the current route stays in use.
+    pub fn reconfigure(&self, settings: &ProxySettings) -> Result<()> {
+        let http = build_http(settings)?;
+        let mut route = self
+            .route
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *route = Route {
+            http,
+            settings: settings.clone(),
+        };
+        drop(route);
+        self.monitor.reconfigured(settings);
+        if settings.enabled {
+            tracing::info!(target: "cadence::proxy", "media route switched to {}", self.route_description());
+        } else {
+            tracing::warn!(target: "cadence::proxy", "proxy disabled: media requests will connect directly (explicit setting)");
+        }
+        Ok(())
+    }
+
+    /// The client and settings of the current route. Requests work on this copy, so the lock is
+    /// never held while one is running.
+    fn route(&self) -> (reqwest::Client, ProxySettings) {
+        let route = self
+            .route
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (route.http.clone(), route.settings.clone())
     }
 
     /// Client for the proxy section of the runtime settings.
@@ -161,20 +229,21 @@ impl MediaHttpClient {
         self.monitor.clone()
     }
 
-    pub fn settings(&self) -> &ProxySettings {
-        &self.settings
+    pub fn settings(&self) -> ProxySettings {
+        self.route().1
     }
 
     /// Human-readable route description shown in the dashboard ("SOCKS5 127.0.0.1:10808, remote DNS").
     pub fn route_description(&self) -> String {
-        if !self.settings.enabled {
+        let settings = self.settings();
+        if !settings.enabled {
             return "direct (proxy disabled)".into();
         }
         format!(
             "{} {}{}",
-            self.settings.protocol.as_str().to_uppercase(),
-            self.settings.endpoint,
-            if self.settings.remote_dns {
+            settings.protocol.as_str().to_uppercase(),
+            settings.endpoint,
+            if settings.remote_dns {
                 ", remote DNS"
             } else {
                 ""
@@ -226,13 +295,14 @@ impl MediaHttpClient {
         build: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
         headers: &[(&str, &str)],
     ) -> Result<reqwest::Response> {
+        let (http, settings) = self.route();
         if self.ssrf_check {
-            crate::ssrf::check_url(url, self.settings.enabled && self.settings.remote_dns).await?;
+            crate::ssrf::check_url(url, settings.enabled && settings.remote_dns).await?;
         }
         let mut last_error = None;
         for attempt in 1..=self.max_attempts {
             let started = Instant::now();
-            let mut builder = build(&self.http).timeout(Duration::from_secs(30));
+            let mut builder = build(&http).timeout(Duration::from_secs(30));
             for (name, value) in headers {
                 builder = builder.header(*name, *value);
             }
@@ -242,7 +312,7 @@ impl MediaHttpClient {
                     if status == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
                         let message = format!(
                             "the proxy at {} requires authentication that was not accepted",
-                            self.settings.endpoint
+                            settings.endpoint
                         );
                         self.monitor.record_failure(message.clone());
                         return Err(Error::Proxy(message));
@@ -257,12 +327,12 @@ impl MediaHttpClient {
                             status
                         )));
                         if attempt < self.max_attempts {
-                            tokio::time::sleep(self.retry_delay()).await;
+                            tokio::time::sleep(retry_delay(&settings)).await;
                             continue;
                         }
                         return Err(last_error.unwrap());
                     }
-                    if self.settings.enabled {
+                    if settings.enabled {
                         self.monitor
                             .record_success(Some(started.elapsed().as_millis()));
                     }
@@ -272,7 +342,7 @@ impl MediaHttpClient {
                     let error = self.classify(&e, url);
                     if attempt < self.max_attempts && !matches!(error, Error::Proxy(_)) {
                         last_error = Some(error);
-                        tokio::time::sleep(self.retry_delay()).await;
+                        tokio::time::sleep(retry_delay(&settings)).await;
                         continue;
                     }
                     return Err(error);
@@ -280,10 +350,6 @@ impl MediaHttpClient {
             }
         }
         Err(last_error.unwrap_or_else(|| Error::Network("request failed".into())))
-    }
-
-    fn retry_delay(&self) -> Duration {
-        Duration::from_secs(self.settings.retry_seconds.max(1))
     }
 
     /// Turn a reqwest error into a clear proxy or network error and update the shared status.
@@ -301,11 +367,12 @@ impl MediaHttpClient {
             self.monitor.record_failure(message.clone());
             return Error::Proxy(message);
         }
-        if e.is_connect() && self.settings.enabled {
+        let settings = self.settings();
+        if e.is_connect() && settings.enabled {
             let message = format!(
                 "cannot reach the {} proxy at {}: {detail}. Media playback is paused until the proxy is available; \
                  Cadence never connects directly while a proxy is configured",
-                self.settings.protocol.as_str(), self.settings.endpoint
+                settings.protocol.as_str(), settings.endpoint
             );
             self.monitor.record_failure(message.clone());
             return Error::Proxy(message);
@@ -327,11 +394,12 @@ impl MediaHttpClient {
         url: &Url,
         headers: &[(&str, &str)],
     ) -> Result<reqwest::Response> {
+        let (http, settings) = self.route();
         if self.ssrf_check {
-            crate::ssrf::check_url(url, self.settings.enabled && self.settings.remote_dns).await?;
+            crate::ssrf::check_url(url, settings.enabled && settings.remote_dns).await?;
         }
         let started = Instant::now();
-        let mut builder = self.http.get(url.clone());
+        let mut builder = http.get(url.clone());
         for (name, value) in headers {
             builder = builder.header(*name, *value);
         }
@@ -340,7 +408,7 @@ impl MediaHttpClient {
         if status == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
             let message = format!(
                 "the proxy at {} requires authentication that was not accepted",
-                self.settings.endpoint
+                settings.endpoint
             );
             self.monitor.record_failure(message.clone());
             return Err(Error::Proxy(message));
@@ -352,7 +420,7 @@ impl MediaHttpClient {
                 status
             )));
         }
-        if self.settings.enabled {
+        if settings.enabled {
             self.monitor
                 .record_success(Some(started.elapsed().as_millis()));
         }
@@ -390,7 +458,8 @@ impl MediaHttpClient {
 
     /// Probe the proxy with a small request and publish the result.
     pub async fn test_proxy(&self) -> ProxyStatus {
-        if !self.settings.enabled {
+        let (http, settings) = self.route();
+        if !settings.enabled {
             let mut status = self.monitor.get();
             status.ok = true;
             status.message = "proxy disabled: media connects directly".into();
@@ -399,8 +468,7 @@ impl MediaHttpClient {
             return status;
         }
         let started = Instant::now();
-        match self
-            .http
+        match http
             .get(self.probe_url.clone())
             .timeout(Duration::from_secs(15))
             .send()
@@ -427,6 +495,10 @@ impl MediaHttpClient {
             }
         }
     }
+}
+
+fn retry_delay(settings: &ProxySettings) -> Duration {
+    Duration::from_secs(settings.retry_seconds.max(1))
 }
 
 /// Remove userinfo and long query strings from a URL before it appears in logs or error messages.

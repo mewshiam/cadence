@@ -196,3 +196,51 @@ async fn test_proxy_reports_reachability() {
     assert!(status.ok, "{}", status.message);
     assert!(status.message.contains("reachable"));
 }
+
+#[tokio::test]
+async fn proxy_settings_can_be_switched_at_runtime() {
+    let origin = origin().await;
+    let url = Url::parse(&format!("http://{origin}/song")).unwrap();
+    let direct = ProxySettings {
+        enabled: false,
+        ..ProxySettings::default()
+    };
+    let client = MediaHttpClient::new(&direct).unwrap().without_ssrf_check();
+    assert_eq!(&client.bytes(&url, &[]).await.unwrap()[..], b"origin-body");
+    assert_eq!(client.route_description(), "direct (proxy disabled)");
+    // Clones made before the switch (held by providers and the cache) share the route.
+    let clone = client.clone();
+
+    // Nothing listens on this port: a direct fallback would reach the local origin.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dead_port = listener.local_addr().unwrap().port();
+    drop(listener);
+    client
+        .reconfigure(&settings(ProxyProtocol::Socks5, dead_port))
+        .unwrap();
+    assert!(matches!(
+        clone.bytes(&url, &[]).await.unwrap_err(),
+        Error::Proxy(_)
+    ));
+    assert_eq!(clone.settings().endpoint, format!("127.0.0.1:{dead_port}"));
+    assert!(clone.route_description().starts_with("SOCKS5 127.0.0.1"));
+    let status = clone.monitor().get();
+    assert_eq!(
+        (status.enabled, status.ok, status.consecutive_failures),
+        (true, false, 1)
+    );
+
+    // An invalid configuration is rejected and the current route stays in use.
+    let invalid = ProxySettings {
+        endpoint: "bad host:1".into(),
+        ..ProxySettings::default()
+    };
+    assert!(client.reconfigure(&invalid).is_err());
+    assert_eq!(clone.settings().endpoint, format!("127.0.0.1:{dead_port}"));
+
+    // Back to a direct connection without rebuilding anything.
+    client.reconfigure(&direct).unwrap();
+    assert_eq!(&clone.bytes(&url, &[]).await.unwrap()[..], b"origin-body");
+    assert!(!clone.monitor().get().enabled);
+    assert_eq!(clone.route_description(), "direct (proxy disabled)");
+}
