@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Nightly check of the live services (UTC).
+    - cron: '17 5 * * *'
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  lint:
+    name: Format and Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: rustfmt
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Unit and integration tests
+        run: cargo test --workspace --exclude cadence-playback
+      # The playback suite paces audio in real time; it is run one test at a time so the
+      # runner's cores are free for the 20 ms pacer.
+      - name: Playback tests (real-time pacing, one at a time)
+        run: cargo test -p cadence-playback -- --test-threads=1
+
+  teamspeak:
+    name: TeamSpeak 3.13.7 live integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Download TeamSpeak 3 server 3.13.7
+        run: |
+          curl -fsSL --retry 3 -o ts3server.tar.bz2 \
+            https://files.teamspeak-services.com/releases/server/3.13.7/teamspeak3-server_linux_amd64-3.13.7.tar.bz2
+          echo "775a5731a9809801e4c8f9066cd9bc562a1b368553139c1249f2a0740d50041e  ts3server.tar.bz2" | sha256sum -c -
+          tar xjf ts3server.tar.bz2
+      - name: Start a fresh server for this run
+        run: |
+          cd teamspeak3-server_linux_amd64
+          # A fresh server per run: the server refuses rapid re-connects of one identity,
+          # which made a shared server flaky in earlier runs.
+          ./ts3server_minimal_runscript.sh acceptlicense=1 default_voice_port=9987 > ../ts3server.log 2>&1 &
+          for _ in $(seq 1 60); do
+            if grep -q "listening on 0.0.0.0:9987" ../ts3server.log; then break; fi
+            sleep 1
+          done
+          grep -E "listening|VirtualServer|token" ../ts3server.log | sed -E 's/(token=)[A-Za-z0-9+\/=]+/\1<redacted>/' | head -5
+      - name: Connect, chat, send voice, reconnect
+        env:
+          CADENCE_TS3_SERVER: 127.0.0.1:9987
+          RUST_LOG: debug
+        run: cargo test -p cadence-ts3 --test live -- --nocapture
+
+  live-providers:
+    name: Live providers (YouTube, SoundCloud, Spotify)
+    # The services block some data-centre addresses; a failure here is reported but does not
+    # fail the build. The proxy path itself is covered by the local proxy tests above.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Resolve, download and decode real tracks
+        run: cargo test -p cadence-providers --test live -- --ignored --skip playlist --nocapture
+
+  build:
+    name: Release build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --workspace
