@@ -9,6 +9,7 @@ members = [
     "crates/cadence-providers",
     "crates/cadence-ts3",
     "crates/cadence-playback",
+    "crates/cadence-server",
 ]
 
 [workspace.package]
@@ -27,6 +28,7 @@ cadence-audio = { path = "crates/cadence-audio" }
 cadence-cache = { path = "crates/cadence-cache" }
 cadence-providers = { path = "crates/cadence-providers" }
 cadence-ts3 = { path = "crates/cadence-ts3" }
+cadence-playback = { path = "crates/cadence-playback" }
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net", "fs", "signal", "process"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
@@ -70,6 +72,23 @@ tsproto-packets = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc
 tsproto-types = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5" }
 regex = "1"
 quick-xml = "0.37"
+
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs"] }
+http-body-util = "0.1"
+mime = "0.3"
+tracing-appender = "0.2"
+sysinfo = "0.40"
+tempfile = "3"
+semver = "1"
+chacha20poly1305 = "0.10"
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_Threading",
+    "Media_SpeechSynthesis",
+    "Storage_Streams",
+] }
 
 
 

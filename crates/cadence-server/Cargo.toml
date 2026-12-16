@@ -1,0 +1,56 @@
+[package]
+name = "cadence-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Cadence web server: REST API, WebSocket, dashboard hosting, logging, secrets and live settings"
+
+[dependencies]
+cadence-core.workspace = true
+cadence-storage.workspace = true
+cadence-net.workspace = true
+cadence-cache.workspace = true
+cadence-providers.workspace = true
+cadence-ts3.workspace = true
+cadence-playback.workspace = true
+
+tokio.workspace = true
+tokio-stream.workspace = true
+futures.workspace = true
+async-trait.workspace = true
+axum = { workspace = true, features = ["multipart"] }
+bytes.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+http-body-util.workspace = true
+mime.workspace = true
+reqwest.workspace = true
+
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true
+uuid.workspace = true
+rand.workspace = true
+chrono.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+url.workspace = true
+regex.workspace = true
+tempfile.workspace = true
+sysinfo.workspace = true
+semver.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+chacha20poly1305.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
