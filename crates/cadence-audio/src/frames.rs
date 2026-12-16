@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn finish_pads_partial_frame() {
         let mut splitter = FrameSplitter::new();
-        assert!(splitter.push(&vec![1.0f32; 10]).is_empty());
+        assert!(splitter.push(&[1.0f32; 10]).is_empty());
         let last = splitter.finish().unwrap();
         assert_eq!(last[..10], [1.0f32; 10]);
         assert_eq!(last[10..], [0.0f32; FRAME_SAMPLES_TOTAL - 10]);

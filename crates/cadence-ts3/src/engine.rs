@@ -20,19 +20,9 @@ use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, watch};
 use tsclientlib::{
-    events::{Event, PropertyValue, PropertyId},
-    AudioEvent,
-    ChannelId,
-    ClientId,
-    Connection,
-    DisconnectOptions,
-    Identity,
-    Invoker,
-    MessageTarget,
-    OutCommandExt,
-    Reason,
-    StreamItem,
-    Version,
+    events::{Event, PropertyId, PropertyValue},
+    AudioEvent, ChannelId, ClientId, Connection, DisconnectOptions, Identity, Invoker,
+    MessageTarget, OutCommandExt, Reason, StreamItem, Version,
 };
 use tsproto_packets::packets::{Direction, Flags, OutCommand, PacketType};
 use tsproto_types::crypto::encode_password;
@@ -148,7 +138,11 @@ pub struct TsEngine {
 impl TsEngine {
     /// Starts the engine task. The identity is stored again under `identity_path` when the
     /// server asks for a higher hash cash level.
-    pub fn spawn(settings: TsSettings, identity: Identity, identity_path: Option<PathBuf>) -> (Self, tokio::task::JoinHandle<()>) {
+    pub fn spawn(
+        settings: TsSettings,
+        identity: Identity,
+        identity_path: Option<PathBuf>,
+    ) -> (Self, tokio::task::JoinHandle<()>) {
         let (commands, command_rx) = mpsc::channel(1024);
         let (events, _) = broadcast::channel(1024);
         let initial = TsStatus {
@@ -158,8 +152,19 @@ impl TsEngine {
             ..TsStatus::default()
         };
         let (status, _) = watch::channel(initial);
-        let engine = Self { commands, events: events.clone(), status: status.clone() };
-        let task = tokio::spawn(run(settings, identity, identity_path, command_rx, events, status));
+        let engine = Self {
+            commands,
+            events: events.clone(),
+            status: status.clone(),
+        };
+        let task = tokio::spawn(run(
+            settings,
+            identity,
+            identity_path,
+            command_rx,
+            events,
+            status,
+        ));
         (engine, task)
     }
 
@@ -183,13 +188,19 @@ impl TsEngine {
     /// Queues a command without waiting; `Err` when the queue is full or the engine stopped.
     pub fn try_send(&self, command: EngineCommand) -> Result<(), EngineCommand> {
         self.commands.try_send(command).map_err(|e| match e {
-            mpsc::error::TrySendError::Full(command) | mpsc::error::TrySendError::Closed(command) => command,
+            mpsc::error::TrySendError::Full(command)
+            | mpsc::error::TrySendError::Closed(command) => command,
         })
     }
 
     /// Sends a chat message to the bot's channel.
     pub async fn say(&self, text: impl Into<String>) {
-        let _ = self.send(EngineCommand::SendMessage { target: MessageKind::Channel, text: text.into() }).await;
+        let _ = self
+            .send(EngineCommand::SendMessage {
+                target: MessageKind::Channel,
+                text: text.into(),
+            })
+            .await;
     }
 }
 
@@ -230,7 +241,11 @@ async fn run(
         settings: settings.clone(),
         identity,
         identity_path,
-        status: TsStatus { state: initial_state(&settings), nickname: settings.nickname.clone(), ..TsStatus::default() },
+        status: TsStatus {
+            state: initial_state(&settings),
+            nickname: settings.nickname.clone(),
+            ..TsStatus::default()
+        },
         reconnects: 0,
     };
     context.status.unique_id = uid_of(&context.identity);
@@ -268,13 +283,16 @@ async fn run(
         match connect(&context.settings, context.identity.clone()).await {
             Ok(connection) => {
                 backoff.reset();
-                let outcome = connected(connection, &mut context, &mut commands, &events, &status).await;
+                let outcome =
+                    connected(connection, &mut context, &mut commands, &events, &status).await;
                 match outcome {
                     Outcome::Retry(reason) => {
                         context.reconnects += 1;
                         context.status.reconnects = context.reconnects;
                         context.status.last_event = Some(reason);
-                        if !wait_before_retry(&mut backoff, &mut context, &mut commands, &status).await {
+                        if !wait_before_retry(&mut backoff, &mut context, &mut commands, &status)
+                            .await
+                        {
                             break;
                         }
                     }
@@ -378,7 +396,15 @@ async fn connect(settings: &TsSettings, identity: Identity) -> Result<Connection
         while let Some(item) = connection.events().next().await {
             match item {
                 Ok(StreamItem::BookEvents(events)) => {
-                    if events.iter().any(|event| matches!(event, Event::PropertyAdded { id: PropertyId::Server, .. })) {
+                    if events.iter().any(|event| {
+                        matches!(
+                            event,
+                            Event::PropertyAdded {
+                                id: PropertyId::Server,
+                                ..
+                            }
+                        )
+                    }) {
                         return Ok(());
                     }
                 }
@@ -388,7 +414,12 @@ async fn connect(settings: &TsSettings, identity: Identity) -> Result<Connection
         }
         Err("the server closed the connection during the handshake".to_string())
     };
-    match tokio::time::timeout(Duration::from_secs(settings.connect_timeout_seconds.max(1) as u64), handshake).await {
+    match tokio::time::timeout(
+        Duration::from_secs(settings.connect_timeout_seconds.max(1) as u64),
+        handshake,
+    )
+    .await
+    {
         Ok(Ok(())) => Ok(connection),
         Ok(Err(error)) => Err(error),
         Err(_) => Err(format!(
@@ -437,61 +468,63 @@ async fn connected(
             Step::Command(Some(command)) => pending.push_back(command),
             Step::Event(None) => {
                 tracing::info!(target: "cadence::ts3", "the event stream ended after {:?} of being connected", Utc::now().signed_duration_since(context.status.connected_since.unwrap_or_else(Utc::now)));
-                let _ = events.send(BotEvent::Disconnected { reason: "connection closed".to_string() });
+                let _ = events.send(BotEvent::Disconnected {
+                    reason: "connection closed".to_string(),
+                });
                 return Outcome::Retry("connection closed".to_string());
             }
-            Step::Event(Some(Ok(item))) => {
-                match item {
-                    StreamItem::BookEvents(book_events) => {
-                        for event in book_events {
-                            match handle_event(event, &connection, context, events) {
-                                EventOutcome::Nothing => {}
-                                EventOutcome::Reconnected => {
-                                    context.status.state = TsConnectionState::Connected;
-                                    context.status.connected_since = Some(Utc::now());
-                                    let _ = events.send(BotEvent::Connected {
-                                        server: context.status.server_name.clone(),
-                                        channel: context.status.channel_path.clone(),
-                                    });
-                                }
-                                EventOutcome::Retry(reason) => outcome = Some(Outcome::Retry(reason)),
-                                EventOutcome::Stop(reason) => outcome = Some(Outcome::Stop(reason)),
+            Step::Event(Some(Ok(item))) => match item {
+                StreamItem::BookEvents(book_events) => {
+                    for event in book_events {
+                        match handle_event(event, &connection, context, events) {
+                            EventOutcome::Nothing => {}
+                            EventOutcome::Reconnected => {
+                                context.status.state = TsConnectionState::Connected;
+                                context.status.connected_since = Some(Utc::now());
+                                let _ = events.send(BotEvent::Connected {
+                                    server: context.status.server_name.clone(),
+                                    channel: context.status.channel_path.clone(),
+                                });
                             }
-                            if outcome.is_some() {
-                                break;
-                            }
+                            EventOutcome::Retry(reason) => outcome = Some(Outcome::Retry(reason)),
+                            EventOutcome::Stop(reason) => outcome = Some(Outcome::Stop(reason)),
                         }
-                        refresh(&connection, context);
-                    }
-                    StreamItem::DisconnectedTemporarily(reason) => {
-                        let reason = format!("{reason:?}");
-                        tracing::warn!(%reason, "TeamSpeak connection lost; reconnecting");
-                        context.status.state = TsConnectionState::Reconnecting;
-                        context.reconnects += 1;
-                        context.status.reconnects = context.reconnects;
-                        context.status.last_event = Some(format!("connection lost ({reason})"));
-                        let _ = events.send(BotEvent::Disconnected { reason });
-                    }
-                    StreamItem::AudioChange(AudioEvent::CanSendAudio(can)) => {
-                        context.status.can_send_audio = can;
-                        let _ = events.send(BotEvent::CanSendAudio(can));
-                    }
-                    StreamItem::IdentityLevelIncreased => persist_identity(&connection, context),
-                    StreamItem::MessageResult(_, Err(error)) => {
-                        let _ = events.send(BotEvent::Error(describe_command_error(&error)));
-                    }
-                    StreamItem::NetworkStatsUpdated => {
-                        if let Ok(stats) = connection.get_network_stats() {
-                            context.status.packet_loss = stats.get_packetloss();
+                        if outcome.is_some() {
+                            break;
                         }
                     }
-                    _ => {}
+                    refresh(&connection, context);
                 }
-            }
+                StreamItem::DisconnectedTemporarily(reason) => {
+                    let reason = format!("{reason:?}");
+                    tracing::warn!(%reason, "TeamSpeak connection lost; reconnecting");
+                    context.status.state = TsConnectionState::Reconnecting;
+                    context.reconnects += 1;
+                    context.status.reconnects = context.reconnects;
+                    context.status.last_event = Some(format!("connection lost ({reason})"));
+                    let _ = events.send(BotEvent::Disconnected { reason });
+                }
+                StreamItem::AudioChange(AudioEvent::CanSendAudio(can)) => {
+                    context.status.can_send_audio = can;
+                    let _ = events.send(BotEvent::CanSendAudio(can));
+                }
+                StreamItem::IdentityLevelIncreased => persist_identity(&connection, context),
+                StreamItem::MessageResult(_, Err(error)) => {
+                    let _ = events.send(BotEvent::Error(describe_command_error(&error)));
+                }
+                StreamItem::NetworkStatsUpdated => {
+                    if let Ok(stats) = connection.get_network_stats() {
+                        context.status.packet_loss = stats.get_packetloss();
+                    }
+                }
+                _ => {}
+            },
             Step::Event(Some(Err(error))) => {
                 let reason = error.to_string();
                 tracing::warn!(%reason, "TeamSpeak connection failed");
-                let _ = events.send(BotEvent::Disconnected { reason: reason.clone() });
+                let _ = events.send(BotEvent::Disconnected {
+                    reason: reason.clone(),
+                });
                 return Outcome::Retry(reason);
             }
         }
@@ -531,28 +564,48 @@ fn handle_event(
         return EventOutcome::Nothing;
     };
     match event {
-        Event::PropertyAdded { id: PropertyId::Server, .. } => EventOutcome::Reconnected,
-        Event::PropertyAdded { id: PropertyId::Client(id), .. } => {
+        Event::PropertyAdded {
+            id: PropertyId::Server,
+            ..
+        } => EventOutcome::Reconnected,
+        Event::PropertyAdded {
+            id: PropertyId::Client(id),
+            ..
+        } => {
             if let Some(client) = book.clients.get(&id) {
                 let _ = events.send(BotEvent::ClientJoined(client_info(client)));
             }
             EventOutcome::Nothing
         }
-        Event::PropertyRemoved { id: PropertyId::Client(id), old, invoker, extra, .. } => {
+        Event::PropertyRemoved {
+            id: PropertyId::Client(id),
+            old,
+            invoker,
+            extra,
+            ..
+        } => {
             if id == book.own_client {
                 let reason = describe_reason(extra.reason.as_ref(), invoker.as_ref());
                 let retry = match extra.reason {
-                    Some(Reason::KickChannel) | Some(Reason::KickServer) | Some(Reason::KickServerBan) => {
-                        context.settings.recover_after_kick
-                    }
+                    Some(Reason::KickChannel)
+                    | Some(Reason::KickServer)
+                    | Some(Reason::KickServerBan) => context.settings.recover_after_kick,
                     _ => true,
                 };
                 tracing::warn!(%reason, "TeamSpeak bot left the server");
-                let _ = events.send(BotEvent::Disconnected { reason: reason.clone() });
-                return if retry { EventOutcome::Retry(reason) } else { EventOutcome::Stop(reason) };
+                let _ = events.send(BotEvent::Disconnected {
+                    reason: reason.clone(),
+                });
+                return if retry {
+                    EventOutcome::Retry(reason)
+                } else {
+                    EventOutcome::Stop(reason)
+                };
             }
             let (name, unique_id) = match old {
-                PropertyValue::Client(client) => (client.name, client.uid.map(|uid| uid.to_string())),
+                PropertyValue::Client(client) => {
+                    (client.name, client.uid.map(|uid| uid.to_string()))
+                }
                 _ => (String::new(), None),
             };
             let _ = events.send(BotEvent::ClientLeft {
@@ -563,25 +616,42 @@ fn handle_event(
             });
             EventOutcome::Nothing
         }
-        Event::PropertyChanged { id: PropertyId::ClientChannel(id), .. } => {
+        Event::PropertyChanged {
+            id: PropertyId::ClientChannel(id),
+            ..
+        } => {
             let Some(client) = book.clients.get(&id) else {
                 return EventOutcome::Nothing;
             };
-            let channel = book.channels.get(&client.channel).map(|c| c.name.clone()).unwrap_or_default();
+            let channel = book
+                .channels
+                .get(&client.channel)
+                .map(|c| c.name.clone())
+                .unwrap_or_default();
             let name = client.name.clone();
             if id == book.own_client {
                 let _ = events.send(BotEvent::BotMoved { channel });
             } else {
-                let _ = events.send(BotEvent::ClientMoved { id: id.0, name, channel });
+                let _ = events.send(BotEvent::ClientMoved {
+                    id: id.0,
+                    name,
+                    channel,
+                });
             }
             EventOutcome::Nothing
         }
-        Event::Message { target, invoker, message } => {
+        Event::Message {
+            target,
+            invoker,
+            message,
+        } => {
             let kind = match target {
                 MessageTarget::Channel => MessageKind::Channel,
                 MessageTarget::Server => MessageKind::Server,
                 // Private messages and pokes are addressed to the bot itself.
-                MessageTarget::Client(_) | MessageTarget::Poke(_) => MessageKind::Client(invoker.id.0),
+                MessageTarget::Client(_) | MessageTarget::Poke(_) => {
+                    MessageKind::Client(invoker.id.0)
+                }
             };
             let _ = events.send(BotEvent::Chat {
                 target: kind,
@@ -612,11 +682,15 @@ fn handle_command(
 ) -> CommandOutcome {
     match command {
         EngineCommand::SendMessage { target, text } => {
-            let send = connection.get_state().map(|book| book.send_message(target.target(), &text));
+            let send = connection
+                .get_state()
+                .map(|book| book.send_message(target.target(), &text));
             match send {
                 Ok(packet) => match packet.send(connection) {
                     Ok(()) => CommandOutcome::Nothing,
-                    Err(error) => CommandOutcome::Failed(format!("cannot send the message: {error}")),
+                    Err(error) => {
+                        CommandOutcome::Failed(format!("cannot send the message: {error}"))
+                    }
                 },
                 Err(error) => CommandOutcome::Failed(error.to_string()),
             }
@@ -629,7 +703,9 @@ fn handle_command(
             let Some((client, channel)) = found else {
                 return CommandOutcome::Failed(format!("no channel named {channel}"));
             };
-            match clientmove(client, channel, &context.settings.channel_password).send_with_result(connection) {
+            match clientmove(client, channel, &context.settings.channel_password)
+                .send_with_result(connection)
+            {
                 Ok(_) => CommandOutcome::Nothing,
                 Err(error) => CommandOutcome::Failed(format!("cannot join the channel: {error}")),
             }
@@ -640,13 +716,17 @@ fn handle_command(
                     context.status.nickname = nickname;
                     CommandOutcome::Nothing
                 }
-                Err(error) => CommandOutcome::Failed(format!("cannot change the nickname: {error}")),
+                Err(error) => {
+                    CommandOutcome::Failed(format!("cannot change the nickname: {error}"))
+                }
             }
         }
         EngineCommand::SetDescription { description } => {
             match clientupdate("client_description", &description).send(connection) {
                 Ok(()) => CommandOutcome::Nothing,
-                Err(error) => CommandOutcome::Failed(format!("cannot change the description: {error}")),
+                Err(error) => {
+                    CommandOutcome::Failed(format!("cannot change the description: {error}"))
+                }
             }
         }
         EngineCommand::SendVoice(frame) => {
@@ -663,7 +743,8 @@ fn handle_command(
             Err(error) => CommandOutcome::Failed(format!("cannot send audio: {error}")),
         },
         EngineCommand::Disconnect => {
-            let result = connection.disconnect(DisconnectOptions::new().reason(Reason::Clientdisconnect));
+            let result =
+                connection.disconnect(DisconnectOptions::new().reason(Reason::Clientdisconnect));
             match result {
                 Ok(()) => CommandOutcome::Stop("disconnected".to_string()),
                 Err(error) => CommandOutcome::Failed(error.to_string()),
@@ -671,7 +752,8 @@ fn handle_command(
         }
         EngineCommand::Connect => CommandOutcome::Nothing,
         EngineCommand::Reconfigure(settings) => {
-            let result = connection.disconnect(DisconnectOptions::new().reason(Reason::Clientdisconnect));
+            let result =
+                connection.disconnect(DisconnectOptions::new().reason(Reason::Clientdisconnect));
             match result {
                 Ok(()) => CommandOutcome::Reconfigure(*settings),
                 Err(error) => CommandOutcome::Failed(error.to_string()),
@@ -696,7 +778,11 @@ fn refresh(connection: &Connection, context: &mut Context) {
         status.listeners = book
             .clients
             .values()
-            .filter(|client| client.channel == own.channel && client.id != own.id && matches!(client.client_type, tsclientlib::ClientType::Normal { .. }))
+            .filter(|client| {
+                client.channel == own.channel
+                    && client.id != own.id
+                    && matches!(client.client_type, tsclientlib::ClientType::Normal)
+            })
             .count() as u32;
     } else {
         status.channel_id = None;
@@ -718,7 +804,10 @@ fn refresh(connection: &Connection, context: &mut Context) {
         .and_then(|id| channels.iter().find(|c| c.id == id))
         .map(|c| c.name.clone())
         .unwrap_or_default();
-    status.channel_path = status.channel_id.map(|id| channel_path(&channels, id)).unwrap_or_default();
+    status.channel_path = status
+        .channel_id
+        .map(|id| channel_path(&channels, id))
+        .unwrap_or_default();
     status.channels = channels;
     let mut clients: Vec<ClientInfo> = book.clients.values().map(client_info).collect();
     clients.sort_by_key(|client| client.id);
@@ -775,12 +864,16 @@ fn persist_identity(connection: &Connection, context: &mut Context) {
 }
 
 fn describe_reason(reason: Option<&Reason>, invoker: Option<&Invoker>) -> String {
-    let by = invoker.map(|invoker| format!(" by {}", invoker.name)).unwrap_or_default();
+    let by = invoker
+        .map(|invoker| format!(" by {}", invoker.name))
+        .unwrap_or_default();
     match reason {
         Some(Reason::KickChannel) => format!("kicked from the channel{by}"),
         Some(Reason::KickServer) => format!("kicked from the server{by}"),
         Some(Reason::KickServerBan) => format!("banned from the server{by}"),
-        Some(Reason::Serverstop) | Some(Reason::ClientdisconnectServerShutdown) => "the server was shut down".to_string(),
+        Some(Reason::Serverstop) | Some(Reason::ClientdisconnectServerShutdown) => {
+            "the server was shut down".to_string()
+        }
         Some(Reason::LostConnection) => "the connection was lost".to_string(),
         Some(Reason::Clientdisconnect) | None => "disconnected".to_string(),
         Some(other) => format!("left the server ({other:?}){by}"),
@@ -795,7 +888,12 @@ fn describe_command_error(error: &tsclientlib::CommandError) -> String {
 }
 
 fn clientmove(client: ClientId, channel: ChannelId, password: &str) -> OutCommand {
-    let mut command = OutCommand::new(Direction::C2S, Flags::empty(), PacketType::Command, "clientmove");
+    let mut command = OutCommand::new(
+        Direction::C2S,
+        Flags::empty(),
+        PacketType::Command,
+        "clientmove",
+    );
     command.write_arg("clid", &client.0);
     command.write_arg("cid", &channel.0);
     if !password.is_empty() {
@@ -805,7 +903,12 @@ fn clientmove(client: ClientId, channel: ChannelId, password: &str) -> OutComman
 }
 
 fn clientupdate(key: &str, value: &str) -> OutCommand {
-    let mut command = OutCommand::new(Direction::C2S, Flags::empty(), PacketType::Command, "clientupdate");
+    let mut command = OutCommand::new(
+        Direction::C2S,
+        Flags::empty(),
+        PacketType::Command,
+        "clientupdate",
+    );
     command.write_arg(key, &value);
     command
 }
@@ -824,14 +927,25 @@ mod tests {
     #[test]
     fn raw_commands_carry_their_arguments() {
         let escaped = |value: &str| {
-            value.replace('\\', "\\\\").replace('/', "\\/").replace(' ', "\\s").replace('|', "\\p")
+            value
+                .replace('\\', "\\\\")
+                .replace('/', "\\/")
+                .replace(' ', "\\s")
+                .replace('|', "\\p")
         };
         let command = clientmove(ClientId(7), ChannelId(12), "secret");
         let text = String::from_utf8_lossy(command.0.content()).to_string();
         assert!(text.starts_with("clientmove clid=7 cid=12 cpw="), "{text}");
-        assert!(text.trim_end().ends_with(&escaped(&encode_password(b"secret"))), "{text}");
+        assert!(
+            text.trim_end()
+                .ends_with(&escaped(&encode_password(b"secret"))),
+            "{text}"
+        );
         let plain = clientmove(ClientId(1), ChannelId(2), "");
-        assert_eq!(String::from_utf8_lossy(plain.0.content()).trim_end(), "clientmove clid=1 cid=2");
+        assert_eq!(
+            String::from_utf8_lossy(plain.0.content()).trim_end(),
+            "clientmove clid=1 cid=2"
+        );
         let update = clientupdate("client_description", "playing a|b /c");
         assert_eq!(
             String::from_utf8_lossy(update.0.content()).trim_end(),
@@ -841,9 +955,19 @@ mod tests {
 
     #[test]
     fn reasons_are_described() {
-        let invoker = Some(Invoker { name: "Admin".to_string(), id: ClientId(3), uid: None });
-        assert_eq!(describe_reason(Some(&Reason::KickServer), invoker.as_ref()), "kicked from the server by Admin");
-        assert_eq!(describe_reason(Some(&Reason::Serverstop), None), "the server was shut down");
+        let invoker = Some(Invoker {
+            name: "Admin".to_string(),
+            id: ClientId(3),
+            uid: None,
+        });
+        assert_eq!(
+            describe_reason(Some(&Reason::KickServer), invoker.as_ref()),
+            "kicked from the server by Admin"
+        );
+        assert_eq!(
+            describe_reason(Some(&Reason::Serverstop), None),
+            "the server was shut down"
+        );
         assert_eq!(describe_reason(None, None), "disconnected");
     }
 
@@ -870,7 +994,10 @@ mod tests {
             other => panic!("expected an error event, got {other:?}"),
         }
         engine.send(EngineCommand::Disconnect).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(5), task).await.expect("the engine stops").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the engine stops")
+            .unwrap();
         assert_eq!(engine.status().state, TsConnectionState::Disconnected);
     }
 }

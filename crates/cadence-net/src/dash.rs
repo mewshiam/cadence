@@ -47,30 +47,57 @@ fn read_attributes(e: &quick_xml::events::BytesStart<'_>) -> Attrs {
         .filter_map(std::result::Result::ok)
         .map(|a| {
             let key = String::from_utf8_lossy(a.key.as_ref()).into_owned();
-            let value = a.unescape_value().map(|v| v.into_owned()).unwrap_or_default();
+            let value = a
+                .unescape_value()
+                .map(|v| v.into_owned())
+                .unwrap_or_default();
             (key, value)
         })
         .collect()
 }
 
 fn is_video_codec(codecs: &str) -> bool {
-    codecs.split(',').any(|c| c.starts_with("avc") || c.starts_with("hev") || c.starts_with("hvc") || c.starts_with("vp0") || c.starts_with("vp9") || c.starts_with("av01"))
+    codecs.split(',').any(|c| {
+        c.starts_with("avc")
+            || c.starts_with("hev")
+            || c.starts_with("hvc")
+            || c.starts_with("vp0")
+            || c.starts_with("vp9")
+            || c.starts_with("av01")
+    })
 }
 
 fn is_audio(attrs: &Attrs, codecs: Option<&String>, mime: Option<&String>) -> bool {
     attrs.get("contentType").map(String::as_str) == Some("audio")
-        || attrs.get("mimeType").map(|m| m.starts_with("audio/")).unwrap_or(false)
+        || attrs
+            .get("mimeType")
+            .map(|m| m.starts_with("audio/"))
+            .unwrap_or(false)
         || mime.map(|m| m.starts_with("audio/")).unwrap_or(false)
-        || codecs.map(|c| c.contains("mp4a") || c.contains("opus") || c.contains("vorbis") || c.contains("ac-3") || c.contains("ec-3")).unwrap_or(false)
+        || codecs
+            .map(|c| {
+                c.contains("mp4a")
+                    || c.contains("opus")
+                    || c.contains("vorbis")
+                    || c.contains("ac-3")
+                    || c.contains("ec-3")
+            })
+            .unwrap_or(false)
 }
 
 fn join(base: &Url, relative: &str) -> Result<Url> {
-    base.join(relative).map_err(|e| Error::Provider { provider: "dash".into(), message: format!("invalid segment URL `{relative}`: {e}") })
+    base.join(relative).map_err(|e| Error::Provider {
+        provider: "dash".into(),
+        message: format!("invalid segment URL `{relative}`: {e}"),
+    })
 }
 
 /// Expand `$RepresentationID$` and `$Number$` in a segment template.
 pub fn expand(template: &str, representation_id: &str, number: u64) -> String {
-    template.replace("$RepresentationID$", representation_id).replace("$Number$", &number.to_string()).replace("$$", "$")
+    template
+        .replace("$RepresentationID$", representation_id)
+        .replace("$Number$", &number.to_string())
+        .replace("$$", "$")
 }
 
 /// ISO 8601 duration (`PT1H2M3.5S`) in seconds.
@@ -128,7 +155,9 @@ impl Parser {
         match name.as_str() {
             "MPD" => {
                 self.dynamic = attrs.get("type").map(String::as_str) == Some("dynamic");
-                self.presentation_duration = attrs.get("mediaPresentationDuration").and_then(|d| parse_duration(d));
+                self.presentation_duration = attrs
+                    .get("mediaPresentationDuration")
+                    .and_then(|d| parse_duration(d));
             }
             "Period" => {
                 self.period_duration = attrs.get("duration").and_then(|d| parse_duration(d));
@@ -146,7 +175,9 @@ impl Parser {
     }
 
     fn close(&mut self) -> Result<()> {
-        let Some((name, attrs)) = self.stack.pop() else { return Ok(()) };
+        let Some((name, attrs)) = self.stack.pop() else {
+            return Ok(());
+        };
         let base = self.current_base();
         match name.as_str() {
             "BaseURL" => {
@@ -169,7 +200,12 @@ impl Parser {
                 }
             }
             "Representation" => {
-                let inherited = self.stack.iter().rev().find(|(n, _)| n == "AdaptationSet").map(|(_, a)| a);
+                let inherited = self
+                    .stack
+                    .iter()
+                    .rev()
+                    .find(|(n, _)| n == "AdaptationSet")
+                    .map(|(_, a)| a);
                 let parent_codecs = inherited.and_then(|a| a.get("codecs"));
                 let parent_mime = inherited.and_then(|a| a.get("mimeType"));
                 let codecs = attrs.get("codecs").or(parent_codecs).cloned();
@@ -177,29 +213,63 @@ impl Parser {
                 // A representation's own codec list decides; only without one does the parent set count.
                 let audio = match attrs.get("codecs") {
                     Some(codec) => !is_video_codec(codec) && is_audio(&attrs, Some(codec), None),
-                    None => is_audio(&attrs, codecs.as_ref(), mime.as_ref()) || inherited.map(|a| is_audio(a, None, None)).unwrap_or(false),
+                    None => {
+                        is_audio(&attrs, codecs.as_ref(), mime.as_ref())
+                            || inherited.map(|a| is_audio(a, None, None)).unwrap_or(false)
+                    }
                 };
                 if audio {
                     let id = attrs.get("id").cloned().unwrap_or_default();
-                    let bandwidth = attrs.get("bandwidth").and_then(|b| b.parse().ok()).unwrap_or(0);
+                    let bandwidth = attrs
+                        .get("bandwidth")
+                        .and_then(|b| b.parse().ok())
+                        .unwrap_or(0);
                     let mut init_url = self.init_from_list.take();
                     let mut segment_urls = std::mem::take(&mut self.segment_list);
                     if let Some((_, template)) = &self.template {
-                        let timescale: f64 = template.get("timescale").and_then(|v| v.parse().ok()).unwrap_or(1.0);
-                        let segment_duration = template.get("duration").and_then(|v| v.parse::<f64>().ok()).map(|d| d / timescale);
-                        let start_number: u64 = template.get("startNumber").and_then(|v| v.parse().ok()).unwrap_or(1);
+                        let timescale: f64 = template
+                            .get("timescale")
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(1.0);
+                        let segment_duration = template
+                            .get("duration")
+                            .and_then(|v| v.parse::<f64>().ok())
+                            .map(|d| d / timescale);
+                        let start_number: u64 = template
+                            .get("startNumber")
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(1);
                         if init_url.is_none() {
-                            init_url = template.get("initialization").map(|t| join(&base, &expand(t, &id, start_number))).transpose()?;
+                            init_url = template
+                                .get("initialization")
+                                .map(|t| join(&base, &expand(t, &id, start_number)))
+                                .transpose()?;
                         }
-                        if let (Some(media), Some(duration)) = (template.get("media"), segment_duration.filter(|d| *d > 0.0)) {
-                            let total = self.period_duration.or(self.presentation_duration).unwrap_or(0.0);
-                            let count = if total > 0.0 { (total / duration).ceil() as u64 } else { 0 };
+                        if let (Some(media), Some(duration)) =
+                            (template.get("media"), segment_duration.filter(|d| *d > 0.0))
+                        {
+                            let total = self
+                                .period_duration
+                                .or(self.presentation_duration)
+                                .unwrap_or(0.0);
+                            let count = if total > 0.0 {
+                                (total / duration).ceil() as u64
+                            } else {
+                                0
+                            };
                             for n in start_number..start_number + count {
                                 segment_urls.push(join(&base, &expand(media, &id, n))?);
                             }
                         }
                     }
-                    self.manifest.audio.push(DashRepresentation { id, codecs, bandwidth, mime_type: mime, init_url, segment_urls });
+                    self.manifest.audio.push(DashRepresentation {
+                        id,
+                        codecs,
+                        bandwidth,
+                        mime_type: mime,
+                        init_url,
+                        segment_urls,
+                    });
                 }
                 self.bases.pop();
             }
@@ -209,7 +279,12 @@ impl Parser {
             _ => {}
         }
         // Templates declared inside an element expire when that element closes.
-        if self.template.as_ref().map(|(depth, _)| *depth > self.stack.len()).unwrap_or(false) {
+        if self
+            .template
+            .as_ref()
+            .map(|(depth, _)| *depth > self.stack.len())
+            .unwrap_or(false)
+        {
             self.template = None;
         }
         self.text.clear();
@@ -246,32 +321,52 @@ pub fn parse_mpd(xml: &str, base: &Url) -> Result<DashManifest> {
                 parser.open(name, attrs);
                 parser.close()?;
             }
-            Ok(Event::Text(t)) => parser.text.push_str(&t.unescape().map(|c| c.into_owned()).unwrap_or_default()),
+            Ok(Event::Text(t)) => parser
+                .text
+                .push_str(&t.unescape().map(|c| c.into_owned()).unwrap_or_default()),
             Ok(Event::CData(t)) => parser.text.push_str(&String::from_utf8_lossy(&t)),
             Ok(Event::End(_)) => parser.close()?,
             Ok(Event::Eof) => break,
-            Err(e) => return Err(Error::Provider { provider: "dash".into(), message: format!("invalid MPD: {e}") }),
+            Err(e) => {
+                return Err(Error::Provider {
+                    provider: "dash".into(),
+                    message: format!("invalid MPD: {e}"),
+                })
+            }
             _ => {}
         }
     }
     if parser.dynamic {
         return Err(Error::Provider { provider: "dash".into(), message: "live (dynamic) DASH manifests are not supported; use the station's HLS stream instead".into() });
     }
-    parser.manifest.audio.sort_by(|a, b| b.bandwidth.cmp(&a.bandwidth));
+    parser
+        .manifest
+        .audio
+        .sort_by_key(|a| std::cmp::Reverse(a.bandwidth));
     Ok(parser.manifest)
 }
 
 /// Stream the highest-bandwidth audio representation of a static manifest.
-pub fn stream(client: MediaHttpClient, manifest_url: Url, headers: Vec<(String, String)>) -> impl Stream<Item = Result<Bytes>> + Send + 'static {
+pub fn stream(
+    client: MediaHttpClient,
+    manifest_url: Url,
+    headers: Vec<(String, String)>,
+) -> impl Stream<Item = Result<Bytes>> + Send + 'static {
     let (tx, rx) = mpsc::channel(4);
     let client = Arc::new(client);
     tokio::spawn(async move {
         let result = async {
-            let header_refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let header_refs: Vec<(&str, &str)> = headers
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
             let body = client.bytes(&manifest_url, &header_refs).await?;
             let text = String::from_utf8_lossy(&body);
             let manifest = parse_mpd(&text, &manifest_url)?;
-            let representation = manifest.best().ok_or_else(|| Error::Provider { provider: "dash".into(), message: "manifest has no audio representation".into() })?;
+            let representation = manifest.best().ok_or_else(|| Error::Provider {
+                provider: "dash".into(),
+                message: "manifest has no audio representation".into(),
+            })?;
             let mut urls = Vec::new();
             if let Some(init) = &representation.init_url {
                 urls.push(init.clone());
@@ -282,7 +377,9 @@ pub fn stream(client: MediaHttpClient, manifest_url: Url, headers: Vec<(String, 
                 let mut buffer = BytesMut::new();
                 while let Ok(Some(chunk)) = response.chunk().await {
                     buffer.extend_from_slice(&chunk);
-                    if buffer.len() >= 64 * 1024 && tx.send(Ok(buffer.split().freeze())).await.is_err() {
+                    if buffer.len() >= 64 * 1024
+                        && tx.send(Ok(buffer.split().freeze())).await.is_err()
+                    {
                         return Ok(());
                     }
                 }
@@ -321,11 +418,20 @@ mod tests {
         assert_eq!(manifest.audio.len(), 2);
         let best = manifest.best().unwrap();
         assert_eq!(best.id, "A128");
-        assert_eq!(best.init_url.as_ref().unwrap().as_str(), "https://cdn.example.com/radio/hi/A128/init.mp4");
+        assert_eq!(
+            best.init_url.as_ref().unwrap().as_str(),
+            "https://cdn.example.com/radio/hi/A128/init.mp4"
+        );
         assert_eq!(best.segment_urls.len(), 4); // 70 s / 20 s segments, rounded up
-        assert_eq!(best.segment_urls[0].as_str(), "https://cdn.example.com/radio/hi/A128/1.m4s");
+        assert_eq!(
+            best.segment_urls[0].as_str(),
+            "https://cdn.example.com/radio/hi/A128/1.m4s"
+        );
         assert_eq!(manifest.audio[1].segment_urls.len(), 4);
-        assert_eq!(manifest.audio[1].init_url.as_ref().unwrap().as_str(), "https://cdn.example.com/radio/A48/init.mp4");
+        assert_eq!(
+            manifest.audio[1].init_url.as_ref().unwrap().as_str(),
+            "https://cdn.example.com/radio/A48/init.mp4"
+        );
     }
 
     #[test]
@@ -333,11 +439,17 @@ mod tests {
         let xml = r#"<MPD type="static"><Period><AdaptationSet mimeType="audio/mp4"><SegmentList><SegmentURL media="init.mp4"/></SegmentList><Representation id="a" bandwidth="64000" codecs="mp4a.40.2"><SegmentList timescale="48000" duration="960000"><Initialization sourceURL="init.mp4"/><SegmentURL media="s1.m4s"/><SegmentURL media="s2.m4s"/></SegmentList></Representation></AdaptationSet></Period></MPD>"#;
         let manifest = parse_mpd(xml, &base()).unwrap();
         let rep = manifest.best().unwrap();
-        assert_eq!(rep.init_url.as_ref().unwrap().as_str(), "https://cdn.example.com/radio/init.mp4");
+        assert_eq!(
+            rep.init_url.as_ref().unwrap().as_str(),
+            "https://cdn.example.com/radio/init.mp4"
+        );
         assert_eq!(rep.segment_urls.len(), 2);
         assert_eq!(parse_duration("PT1H2M3.5S"), Some(3723.5));
         assert_eq!(parse_duration("PT10M"), Some(600.0));
-        assert!(parse_mpd(r#"<MPD type="dynamic"></MPD>"#, &base()).unwrap_err().to_string().contains("dynamic"));
+        assert!(parse_mpd(r#"<MPD type="dynamic"></MPD>"#, &base())
+            .unwrap_err()
+            .to_string()
+            .contains("dynamic"));
         assert_eq!(expand("$RepresentationID$/$Number$", "A1", 7), "A1/7");
     }
 }

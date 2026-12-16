@@ -63,13 +63,19 @@ jobs:
         run: |
           cd teamspeak3-server_linux_amd64
           # A fresh server per run: the server refuses rapid re-connects of one identity,
-          # which made a shared server flaky in earlier runs.
-          ./ts3server_minimal_runscript.sh acceptlicense=1 default_voice_port=9987 > ../ts3server.log 2>&1 &
+          # which made a shared server flaky in earlier runs. The licence is accepted
+          # through the environment variable the server documents on start.
+          TS3SERVER_LICENSE=accept ./ts3server_minimal_runscript.sh default_voice_port=9987 > ../ts3server.log 2>&1 &
           for _ in $(seq 1 60); do
             if grep -q "listening on 0.0.0.0:9987" ../ts3server.log; then break; fi
             sleep 1
           done
-          grep -E "listening|VirtualServer|token" ../ts3server.log | sed -E 's/(token=)[A-Za-z0-9+\/=]+/\1<redacted>/' | head -5
+          if ! grep -q "listening on 0.0.0.0:9987" ../ts3server.log; then
+            echo "the TeamSpeak server did not start"
+            sed -E 's/(password|apikey|token)= *"[^"]*"/\1=<redacted>/; s/(token=)[A-Za-z0-9+\/=]+/\1<redacted>/' ../ts3server.log | tail -40
+            exit 1
+          fi
+          sed -E 's/(password|apikey|token)= *"[^"]*"/\1=<redacted>/' ../ts3server.log | grep -E "listening|VirtualServerBase" | head -5
       - name: Connect, chat, send voice, reconnect
         env:
           CADENCE_TS3_SERVER: 127.0.0.1:9987

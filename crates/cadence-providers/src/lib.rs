@@ -26,7 +26,7 @@ use cadence_net::MediaHttpClient;
 use url::Url;
 
 pub use direct::{DirectProvider, RadioProvider};
-pub use matcher::{TrackFacts, confidence};
+pub use matcher::{confidence, TrackFacts};
 pub use soundcloud::SoundcloudProvider;
 pub use youtube::YoutubeProvider;
 
@@ -127,8 +127,14 @@ pub fn classify(input: &str) -> Input {
         && !without_path.is_empty()
         && without_path.contains('.')
         && !without_path.starts_with('.')
-        && without_path.rsplit('.').next().and_then(|label| label.chars().next()).is_some_and(char::is_alphabetic)
-        && without_path.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '@'));
+        && without_path
+            .rsplit('.')
+            .next()
+            .and_then(|label| label.chars().next())
+            .is_some_and(char::is_alphabetic)
+        && without_path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '@'));
     if host_like {
         if let Ok(url) = Url::parse(&format!("https://{text}")) {
             return Input::Url(url);
@@ -149,8 +155,12 @@ fn host_of(url: &Url) -> Option<String> {
 /// provider takes those) and for Spotify links, which carry metadata only.
 pub fn detect(url: &Url) -> Option<ProviderKind> {
     match host_of(url)?.as_str() {
-        "youtube.com" | "youtu.be" | "youtube-nocookie.com" | "youtubeeducation.com" => Some(ProviderKind::Youtube),
-        "soundcloud.com" | "on.soundcloud.com" | "w.soundcloud.com" | "sndcdn.com" => Some(ProviderKind::Soundcloud),
+        "youtube.com" | "youtu.be" | "youtube-nocookie.com" | "youtubeeducation.com" => {
+            Some(ProviderKind::Youtube)
+        }
+        "soundcloud.com" | "on.soundcloud.com" | "w.soundcloud.com" | "sndcdn.com" => {
+            Some(ProviderKind::Soundcloud)
+        }
         _ => None,
     }
 }
@@ -158,7 +168,9 @@ pub fn detect(url: &Url) -> Option<ProviderKind> {
 /// Spotify links name a track but never play it; the registry looks the recording up on the
 /// enabled providers instead.
 pub fn is_spotify(url: &Url) -> bool {
-    let Some(host) = url.host_str() else { return false };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
     let host = host.trim_start_matches("www.").to_ascii_lowercase();
     host == "spotify.link" || host == "spotify.com" || host.ends_with(".spotify.com")
 }
@@ -186,7 +198,11 @@ impl ProviderRegistry {
         if settings.radio {
             providers.push(Arc::new(RadioProvider::new(client.clone())));
         }
-        Self { client, providers, settings: settings.clone() }
+        Self {
+            client,
+            providers,
+            settings: settings.clone(),
+        }
     }
 
     /// The media client every provider shares (and Spotify metadata requests go through).
@@ -241,13 +257,19 @@ impl ProviderRegistry {
             return spotify::resolve(self, url).await;
         }
         if let Some(kind) = detect(url) {
-            let provider = self.provider(kind).ok_or_else(|| Error::Provider { provider: kind.as_str().into(), message: "this provider is disabled in the settings".into() })?;
+            let provider = self.provider(kind).ok_or_else(|| Error::Provider {
+                provider: kind.as_str().into(),
+                message: "this provider is disabled in the settings".into(),
+            })?;
             return provider.resolve_url(url).await;
         }
-        let direct = self.provider(ProviderKind::Direct).or_else(|| self.provider(ProviderKind::Radio)).ok_or_else(|| Error::Provider {
-            provider: "direct".into(),
-            message: "direct links are disabled in the settings".into(),
-        })?;
+        let direct = self
+            .provider(ProviderKind::Direct)
+            .or_else(|| self.provider(ProviderKind::Radio))
+            .ok_or_else(|| Error::Provider {
+                provider: "direct".into(),
+                message: "direct links are disabled in the settings".into(),
+            })?;
         direct.resolve_url(url).await
     }
 
@@ -268,14 +290,16 @@ impl ProviderRegistry {
                 }
             }
         }
-        Err(last_error.unwrap_or_else(|| Error::NotFound(format!("no track found for \"{query}\""))))
+        Err(last_error
+            .unwrap_or_else(|| Error::NotFound(format!("no track found for \"{query}\""))))
     }
 
     /// The same recording on another enabled provider, when a provider fails or a Spotify
     /// link has to be played. Returns the track and its confidence (0-100); `None` when no
     /// candidate reaches `providers.fallback_min_confidence`.
     pub async fn find_equivalent(&self, track: &Track) -> Result<Option<(Track, u8)>> {
-        self.find(&TrackFacts::from(track), Some(track.provider)).await
+        self.find(&TrackFacts::from(track), Some(track.provider))
+            .await
     }
 
     /// The track on any enabled provider that matches the given title, artist and length with
@@ -284,8 +308,16 @@ impl ProviderRegistry {
         self.find(facts, None).await
     }
 
-    async fn find(&self, facts: &TrackFacts<'_>, skip: Option<ProviderKind>) -> Result<Option<(Track, u8)>> {
-        let query = if facts.artist.trim().is_empty() { facts.title.to_string() } else { format!("{} {}", facts.artist, facts.title) };
+    async fn find(
+        &self,
+        facts: &TrackFacts<'_>,
+        skip: Option<ProviderKind>,
+    ) -> Result<Option<(Track, u8)>> {
+        let query = if facts.artist.trim().is_empty() {
+            facts.title.to_string()
+        } else {
+            format!("{} {}", facts.artist, facts.title)
+        };
         if query.trim().is_empty() {
             return Ok(None);
         }
@@ -303,7 +335,9 @@ impl ProviderRegistry {
             };
             if let Some((best, score)) = matcher::best_match(facts, &candidates) {
                 if score >= threshold {
-                    let instead = skip.map(|kind| format!(" instead of {}", kind.label())).unwrap_or_default();
+                    let instead = skip
+                        .map(|kind| format!(" instead of {}", kind.label()))
+                        .unwrap_or_default();
                     tracing::info!(target: "cadence::providers", "playing \"{}\" from {}{instead} (confidence {score})", best.title, best.provider.label());
                     return Ok(Some((best.clone(), score)));
                 }
@@ -315,16 +349,24 @@ impl ProviderRegistry {
 
     /// Where the bytes of a track come from.
     pub async fn stream(&self, track: &Track) -> Result<StreamSource> {
-        let provider = self.provider(track.provider).ok_or_else(|| Error::Provider { provider: track.provider.as_str().into(), message: "this provider is disabled in the settings".into() })?;
+        let provider = self
+            .provider(track.provider)
+            .ok_or_else(|| Error::Provider {
+                provider: track.provider.as_str().into(),
+                message: "this provider is disabled in the settings".into(),
+            })?;
         provider.stream(track).await
     }
 
     /// Add a radio station by its stream URL.
     pub async fn radio(&self, url: &Url) -> Result<Track> {
-        let provider = self.provider(ProviderKind::Radio).or_else(|| self.provider(ProviderKind::Direct)).ok_or_else(|| Error::Provider {
-            provider: "radio".into(),
-            message: "radio is disabled in the settings".into(),
-        })?;
+        let provider = self
+            .provider(ProviderKind::Radio)
+            .or_else(|| self.provider(ProviderKind::Direct))
+            .ok_or_else(|| Error::Provider {
+                provider: "radio".into(),
+                message: "radio is disabled in the settings".into(),
+            })?;
         let mut tracks = provider.resolve_url(url).await?;
         match tracks.len() {
             0 => Err(Error::NotFound("the link holds no stream".into())),
@@ -344,48 +386,138 @@ mod tests {
 
     #[test]
     fn links_are_told_from_search_text() {
-        assert_eq!(classify("  https://youtu.be/dQw4w9WgXcQ  "), Input::Url(Url::parse("https://youtu.be/dQw4w9WgXcQ").unwrap()));
-        assert_eq!(classify("youtube.com/watch?v=dQw4w9WgXcQ&t=10"), Input::Url(Url::parse("https://youtube.com/watch?v=dQw4w9WgXcQ&t=10").unwrap()));
-        assert_eq!(classify("never gonna give you up"), Input::Query("never gonna give you up".into()));
-        assert_eq!(classify("Rick Astley - Song"), Input::Query("Rick Astley - Song".into()));
+        assert_eq!(
+            classify("  https://youtu.be/dQw4w9WgXcQ  "),
+            Input::Url(Url::parse("https://youtu.be/dQw4w9WgXcQ").unwrap())
+        );
+        assert_eq!(
+            classify("youtube.com/watch?v=dQw4w9WgXcQ&t=10"),
+            Input::Url(Url::parse("https://youtube.com/watch?v=dQw4w9WgXcQ&t=10").unwrap())
+        );
+        assert_eq!(
+            classify("never gonna give you up"),
+            Input::Query("never gonna give you up".into())
+        );
+        assert_eq!(
+            classify("Rick Astley - Song"),
+            Input::Query("Rick Astley - Song".into())
+        );
         assert_eq!(classify("3.14"), Input::Query("3.14".into()));
-        assert_eq!(classify("https://user:pw@host/x"), Input::Url(Url::parse("https://user:pw@host/x").unwrap()));
+        assert_eq!(
+            classify("https://user:pw@host/x"),
+            Input::Url(Url::parse("https://user:pw@host/x").unwrap())
+        );
     }
 
     #[test]
     fn hosts_select_their_provider() {
-        for link in ["https://www.youtube.com/watch?v=x", "https://m.youtube.com/shorts/x", "https://music.youtube.com/watch?v=x", "https://youtu.be/x", "https://www.youtube-nocookie.com/embed/x"] {
-            assert_eq!(detect(&Url::parse(link).unwrap()), Some(ProviderKind::Youtube), "{link}");
+        for link in [
+            "https://www.youtube.com/watch?v=x",
+            "https://m.youtube.com/shorts/x",
+            "https://music.youtube.com/watch?v=x",
+            "https://youtu.be/x",
+            "https://www.youtube-nocookie.com/embed/x",
+        ] {
+            assert_eq!(
+                detect(&Url::parse(link).unwrap()),
+                Some(ProviderKind::Youtube),
+                "{link}"
+            );
         }
-        for link in ["https://soundcloud.com/artist/song", "https://on.soundcloud.com/abc", "https://m.soundcloud.com/artist/song", "https://w.soundcloud.com/player/?url=x"] {
-            assert_eq!(detect(&Url::parse(link).unwrap()), Some(ProviderKind::Soundcloud), "{link}");
+        for link in [
+            "https://soundcloud.com/artist/song",
+            "https://on.soundcloud.com/abc",
+            "https://m.soundcloud.com/artist/song",
+            "https://w.soundcloud.com/player/?url=x",
+        ] {
+            assert_eq!(
+                detect(&Url::parse(link).unwrap()),
+                Some(ProviderKind::Soundcloud),
+                "{link}"
+            );
         }
-        for link in ["https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT", "https://spotify.link/abc", "https://play.spotify.com/track/x"] {
+        for link in [
+            "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+            "https://spotify.link/abc",
+            "https://play.spotify.com/track/x",
+        ] {
             assert!(is_spotify(&Url::parse(link).unwrap()), "{link}");
         }
-        assert_eq!(detect(&Url::parse("https://example.com/song.mp3").unwrap()), None);
-        assert_eq!(detect(&Url::parse("https://notyoutube.com/watch?v=x").unwrap()), None);
-        assert!(!is_spotify(&Url::parse("https://example.com/spotify.com/track/x").unwrap()));
+        assert_eq!(
+            detect(&Url::parse("https://example.com/song.mp3").unwrap()),
+            None
+        );
+        assert_eq!(
+            detect(&Url::parse("https://notyoutube.com/watch?v=x").unwrap()),
+            None
+        );
+        assert!(!is_spotify(
+            &Url::parse("https://example.com/spotify.com/track/x").unwrap()
+        ));
     }
 
     #[test]
     fn the_registry_lists_the_enabled_providers() {
-        let client = Arc::new(MediaHttpClient::new(&cadence_core::ProxySettings { enabled: false, ..Default::default() }).unwrap());
+        let client = Arc::new(
+            MediaHttpClient::new(&cadence_core::ProxySettings {
+                enabled: false,
+                ..Default::default()
+            })
+            .unwrap(),
+        );
         let all = ProviderRegistry::new(client.clone(), &ProviderSettings::default());
-        assert_eq!(all.kinds(), vec![ProviderKind::Youtube, ProviderKind::Soundcloud, ProviderKind::Direct, ProviderKind::Radio]);
-        assert_eq!(all.search_order().iter().map(|p| p.kind()).collect::<Vec<_>>(), vec![ProviderKind::Youtube, ProviderKind::Soundcloud, ProviderKind::Direct, ProviderKind::Radio]);
+        assert_eq!(
+            all.kinds(),
+            vec![
+                ProviderKind::Youtube,
+                ProviderKind::Soundcloud,
+                ProviderKind::Direct,
+                ProviderKind::Radio
+            ]
+        );
+        assert_eq!(
+            all.search_order()
+                .iter()
+                .map(|p| p.kind())
+                .collect::<Vec<_>>(),
+            vec![
+                ProviderKind::Youtube,
+                ProviderKind::Soundcloud,
+                ProviderKind::Direct,
+                ProviderKind::Radio
+            ]
+        );
 
-        let mut settings = ProviderSettings { youtube: false, priority: vec!["direct".into(), "soundcloud".into()], ..Default::default() };
+        let mut settings = ProviderSettings {
+            youtube: false,
+            priority: vec!["direct".into(), "soundcloud".into()],
+            ..Default::default()
+        };
         settings.direct = false;
         let some = ProviderRegistry::new(client, &settings);
-        assert_eq!(some.kinds(), vec![ProviderKind::Soundcloud, ProviderKind::Radio]);
+        assert_eq!(
+            some.kinds(),
+            vec![ProviderKind::Soundcloud, ProviderKind::Radio]
+        );
         assert!(some.provider(ProviderKind::Youtube).is_none());
-        assert_eq!(some.search_order().iter().map(|p| p.kind()).collect::<Vec<_>>(), vec![ProviderKind::Soundcloud, ProviderKind::Radio]);
+        assert_eq!(
+            some.search_order()
+                .iter()
+                .map(|p| p.kind())
+                .collect::<Vec<_>>(),
+            vec![ProviderKind::Soundcloud, ProviderKind::Radio]
+        );
     }
 
     #[tokio::test]
     async fn an_empty_search_is_rejected_without_a_request() {
-        let client = Arc::new(MediaHttpClient::new(&cadence_core::ProxySettings { enabled: false, ..Default::default() }).unwrap());
+        let client = Arc::new(
+            MediaHttpClient::new(&cadence_core::ProxySettings {
+                enabled: false,
+                ..Default::default()
+            })
+            .unwrap(),
+        );
         let registry = ProviderRegistry::new(client, &ProviderSettings::default());
         let error = registry.search("   ", 5).await.unwrap_err();
         assert!(matches!(error, Error::InvalidInput(_)), "{error}");

@@ -25,7 +25,9 @@ use url::Url;
 pub mod download;
 mod entry;
 
-pub use download::{DownloadMode, DownloadOutcome, DownloadShared, DownloadState, DownloadingSource};
+pub use download::{
+    DownloadMode, DownloadOutcome, DownloadShared, DownloadState, DownloadingSource,
+};
 pub use entry::EntryMeta;
 
 const MIB: u64 = 1024 * 1024;
@@ -99,7 +101,9 @@ pub struct CachedMedia {
 
 impl std::fmt::Debug for CachedMedia {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CachedMedia").field("info", &self.info).finish_non_exhaustive()
+        f.debug_struct("CachedMedia")
+            .field("info", &self.info)
+            .finish_non_exhaustive()
     }
 }
 
@@ -152,8 +156,12 @@ pub enum PrefetchOutcome {
     Hit,
     /// Another task is downloading the same file.
     InProgress,
-    Fetched { bytes: u64 },
-    TooLarge { bytes: u64 },
+    Fetched {
+        bytes: u64,
+    },
+    TooLarge {
+        bytes: u64,
+    },
 }
 
 struct Inner {
@@ -182,7 +190,11 @@ struct InUseGuard {
 
 impl Drop for InUseGuard {
     fn drop(&mut self) {
-        self.inner.in_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&self.key);
+        self.inner
+            .in_use
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.key);
     }
 }
 
@@ -195,7 +207,11 @@ struct Scan {
 impl AudioCache {
     /// Open the cache below the data directory's `cache` folder. Temporary files from an
     /// earlier run are removed; complete entries are kept.
-    pub fn new(cache_dir: impl AsRef<Path>, client: Arc<MediaHttpClient>, limits: CacheLimits) -> Result<Self> {
+    pub fn new(
+        cache_dir: impl AsRef<Path>,
+        client: Arc<MediaHttpClient>,
+        limits: CacheLimits,
+    ) -> Result<Self> {
         let root = cache_dir.as_ref().join("media");
         let tmp = cache_dir.as_ref().join("tmp");
         std::fs::create_dir_all(&root)?;
@@ -226,30 +242,53 @@ impl AudioCache {
     }
 
     pub fn limits(&self) -> CacheLimits {
-        *self.inner.limits.read().unwrap_or_else(|poisoned| poisoned.into_inner())
+        *self
+            .inner
+            .limits
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn set_limits(&self, limits: CacheLimits) {
-        *self.inner.limits.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = limits;
+        *self
+            .inner
+            .limits
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = limits;
     }
 
     fn lock_for(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
-        self.inner.locks.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).entry(key.to_string()).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone()
+        self.inner
+            .locks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(key.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
     }
 
     fn guard(&self, key: &str) -> InUseGuard {
-        self.inner.in_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(key.to_string());
-        InUseGuard { inner: self.inner.clone(), key: key.to_string() }
+        self.inner
+            .in_use
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key.to_string());
+        InUseGuard {
+            inner: self.inner.clone(),
+            key: key.to_string(),
+        }
     }
 
     /// Metadata of a complete, intact entry for this source key.
     pub fn lookup(&self, source_key: &str) -> Option<EntryMeta> {
-        self.entry(&entry::file_key(source_key)).map(|(meta, _)| meta)
+        self.entry(&entry::file_key(source_key))
+            .map(|(meta, _)| meta)
     }
 
     /// Path of the cached audio file for this source key, when the entry is complete.
     pub fn entry_path(&self, source_key: &str) -> Option<PathBuf> {
-        self.entry(&entry::file_key(source_key)).map(|(_, paths)| paths.data)
+        self.entry(&entry::file_key(source_key))
+            .map(|(_, paths)| paths.data)
     }
 
     fn entry(&self, key: &str) -> Option<(EntryMeta, entry::EntryPaths)> {
@@ -257,7 +296,9 @@ impl AudioCache {
         let meta_path = shard.join(format!("{key}.json"));
         let meta = entry::read_meta(&meta_path)?;
         let paths = entry::EntryPaths::from_meta_path(&meta_path, &meta.extension)?;
-        let intact = std::fs::metadata(&paths.data).map(|m| m.is_file() && m.len() == meta.bytes).unwrap_or(false);
+        let intact = std::fs::metadata(&paths.data)
+            .map(|m| m.is_file() && m.len() == meta.bytes)
+            .unwrap_or(false);
         intact.then_some((meta, paths))
     }
 
@@ -273,11 +314,19 @@ impl AudioCache {
         }
     }
 
-    fn prepare(&self, key: &str, req: &FetchRequest, mode: DownloadMode) -> Result<(download::Download, Arc<DownloadShared>)> {
+    fn prepare(
+        &self,
+        key: &str,
+        req: &FetchRequest,
+        mode: DownloadMode,
+    ) -> Result<(download::Download, Arc<DownloadShared>)> {
         let limits = self.limits();
         let extension = entry::sanitize_extension(&req.extension);
         let paths = entry::EntryPaths::new(&self.inner.root, key, &extension);
-        let tmp_path = self.inner.tmp.join(format!("{key}-{}.part", entry::now_millis()));
+        let tmp_path = self
+            .inner
+            .tmp
+            .join(format!("{key}-{}.part", entry::now_millis()));
         let file = std::fs::File::create(&tmp_path)?;
         let shared = DownloadShared::new(tmp_path);
         let now = entry::now_millis();
@@ -292,7 +341,18 @@ impl AudioCache {
             created: now,
             last_access: now,
         };
-        let download = download::Download::new(self.inner.client.clone(), req.url.clone(), req.segments.clone(), req.headers.clone(), file, shared.clone(), paths, meta, limits.max_file_bytes, mode);
+        let download = download::Download::new(
+            self.inner.client.clone(),
+            req.url.clone(),
+            req.segments.clone(),
+            req.headers.clone(),
+            file,
+            shared.clone(),
+            paths,
+            meta,
+            limits.max_file_bytes,
+            mode,
+        );
         Ok((download, shared))
     }
 
@@ -302,13 +362,30 @@ impl AudioCache {
         let extension = entry::sanitize_extension(&req.extension);
         if !self.limits().enabled {
             let source = if req.segments.is_empty() {
-                download::open_uncached(self.inner.client.clone(), req.url.clone(), req.headers.clone()).await?
+                download::open_uncached(
+                    self.inner.client.clone(),
+                    req.url.clone(),
+                    req.headers.clone(),
+                )
+                .await?
             } else {
-                download::open_segments_uncached(self.inner.client.clone(), req.segments.clone(), req.headers.clone()).await?
+                download::open_segments_uncached(
+                    self.inner.client.clone(),
+                    req.segments.clone(),
+                    req.headers.clone(),
+                )
+                .await?
             };
             let bytes = source.byte_len();
             return Ok(CachedMedia {
-                info: MediaInfo { source_key: req.key, path: None, extension, title: req.title, bytes, cached: false },
+                info: MediaInfo {
+                    source_key: req.key,
+                    path: None,
+                    extension,
+                    title: req.title,
+                    bytes,
+                    cached: false,
+                },
                 source,
                 _in_use: None,
             });
@@ -319,38 +396,110 @@ impl AudioCache {
         if let Some((meta, paths)) = self.entry(&key) {
             self.inner.hits.fetch_add(1, Ordering::Relaxed);
             self.touch(&paths, &meta);
-            let file = std::fs::File::open(&paths.data).map_err(|e| Error::Io(std::io::Error::new(e.kind(), format!("cannot open cached file {}: {e}", paths.data.display()))))?;
-            return Ok(CachedMedia {
-                info: MediaInfo { source_key: req.key, path: Some(paths.data), extension: meta.extension.clone(), title: meta.title.or(req.title), bytes: Some(meta.bytes), cached: true },
-                source: Box::new(file),
-                _in_use: Some(self.guard(&key)),
-            });
+            return self.cached_media(&req, key);
         }
         self.inner.misses.fetch_add(1, Ordering::Relaxed);
 
         // A download for the same track may still be running: read from its file instead of
         // requesting it again.
         // The guard is a statement temporary: it must be released before the `None` arm locks the map again.
-        let running = self.inner.in_flight.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&key).cloned();
+        let running = self
+            .inner
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+            .cloned();
         let shared = match running {
             Some(shared) => shared,
             None => {
                 let (download, shared) = self.prepare(&key, &req, DownloadMode::Streaming)?;
-                self.inner.in_flight.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(key.clone(), shared.clone());
+                // The reader is opened before the download task exists: a short track can be
+                // complete, and its file moved into the cache, before a slower reader opens it.
+                let reader = DownloadingSource::open(shared.clone());
+                self.inner
+                    .in_flight
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert(key.clone(), shared.clone());
                 let inner = self.inner.clone();
                 let task_key = key.clone();
                 tokio::spawn(async move {
                     let _ = download.run().await;
-                    inner.in_flight.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&task_key);
+                    inner
+                        .in_flight
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .remove(&task_key);
                 });
-                shared
+                match reader {
+                    Ok(source) => return Ok(self.streaming_media(&req, key, extension, source)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        return self.cached_media(&req, key)
+                    }
+                    Err(e) => return Err(Error::Io(e)),
+                }
             }
         };
-        let path = shared.tmp_path.clone();
-        let source = DownloadingSource::open(shared)?;
-        Ok(CachedMedia {
-            info: MediaInfo { source_key: req.key, path: Some(path), extension, title: req.title, bytes: None, cached: false },
+        let source = match DownloadingSource::open(shared) {
+            Ok(source) => source,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // The download finished between the lookup of the running transfer and this
+                // open: the track is read from the cache instead.
+                return match self.cached_media(&req, key) {
+                    Ok(media) => Ok(media),
+                    Err(Error::NotFound(_)) => Err(Error::Io(e)),
+                    Err(error) => Err(error),
+                };
+            }
+            Err(e) => return Err(Error::Io(e)),
+        };
+        Ok(self.streaming_media(&req, key, extension, source))
+    }
+
+    /// A track that is read while it is still being downloaded.
+    fn streaming_media(
+        &self,
+        req: &FetchRequest,
+        key: String,
+        extension: String,
+        source: DownloadingSource,
+    ) -> CachedMedia {
+        CachedMedia {
+            info: MediaInfo {
+                source_key: req.key.clone(),
+                path: Some(source.tmp_path()),
+                extension,
+                title: req.title.clone(),
+                bytes: None,
+                cached: false,
+            },
             source: Box::new(source),
+            _in_use: Some(self.guard(&key)),
+        }
+    }
+
+    /// A track that was found in the cache.
+    fn cached_media(&self, req: &FetchRequest, key: String) -> Result<CachedMedia> {
+        let (meta, paths) = self
+            .entry(&key)
+            .ok_or_else(|| Error::NotFound(format!("{} is not in the cache", req.key)))?;
+        let file = std::fs::File::open(&paths.data).map_err(|e| {
+            Error::Io(std::io::Error::new(
+                e.kind(),
+                format!("cannot open cached file {}: {e}", paths.data.display()),
+            ))
+        })?;
+        Ok(CachedMedia {
+            info: MediaInfo {
+                source_key: req.key.clone(),
+                path: Some(paths.data),
+                extension: meta.extension.clone(),
+                title: meta.title.or_else(|| req.title.clone()),
+                bytes: Some(meta.bytes),
+                cached: true,
+            },
+            source: Box::new(file),
             _in_use: Some(self.guard(&key)),
         })
     }
@@ -367,7 +516,13 @@ impl AudioCache {
             self.touch(&paths, &meta);
             return Ok(PrefetchOutcome::Hit);
         }
-        if self.inner.in_flight.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains_key(&key) {
+        if self
+            .inner
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains_key(&key)
+        {
             return Ok(PrefetchOutcome::InProgress);
         }
         let (download, _) = self.prepare(&key, &req, DownloadMode::Background)?;
@@ -380,13 +535,22 @@ impl AudioCache {
     /// Bytes received so far for a running download of this source key.
     pub fn download_progress(&self, source_key: &str) -> Option<(u64, Option<u64>)> {
         let key = entry::file_key(source_key);
-        let shared = self.inner.in_flight.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&key).cloned()?;
+        let shared = self
+            .inner
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+            .cloned()?;
         let (written, total, _) = shared.snapshot();
         Some((written, total))
     }
 
     fn scan(&self) -> Result<Scan> {
-        let mut scan = Scan { entries: Vec::new(), junk: Vec::new() };
+        let mut scan = Scan {
+            entries: Vec::new(),
+            junk: Vec::new(),
+        };
         let shards = match std::fs::read_dir(&self.inner.root) {
             Ok(shards) => shards,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(scan),
@@ -419,7 +583,10 @@ impl AudioCache {
             let mut referenced = HashSet::new();
             for (meta, meta_path) in metas {
                 let paths = entry::EntryPaths::from_meta_path(&meta_path, &meta.extension);
-                let intact = paths.as_ref().and_then(|paths| std::fs::metadata(&paths.data).ok()).is_some_and(|m| m.len() == meta.bytes);
+                let intact = paths
+                    .as_ref()
+                    .and_then(|paths| std::fs::metadata(&paths.data).ok())
+                    .is_some_and(|m| m.len() == meta.bytes);
                 match paths {
                     Some(paths) if intact => {
                         referenced.insert(paths.data.clone());
@@ -458,9 +625,15 @@ impl AudioCache {
 
     /// All valid entries, most recently used first.
     pub fn list(&self) -> Result<Vec<EntryInfo>> {
-        let in_use = self.inner.in_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        let in_use = self
+            .inner
+            .in_use
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         let mut scan = self.scan()?;
-        scan.entries.sort_by(|a, b| b.0.last_access.cmp(&a.0.last_access));
+        scan.entries
+            .sort_by_key(|a| std::cmp::Reverse(a.0.last_access));
         Ok(scan
             .entries
             .into_iter()
@@ -480,14 +653,21 @@ impl AudioCache {
     /// Remove one entry. Returns false when it was not cached.
     pub fn remove(&self, source_key: &str) -> Result<bool> {
         let key = entry::file_key(source_key);
-        let Some((_, paths)) = self.entry(&key) else { return Ok(false) };
+        let Some((_, paths)) = self.entry(&key) else {
+            return Ok(false);
+        };
         paths.remove();
         Ok(true)
     }
 
     /// Remove every entry that is not in use; returns the bytes freed.
     pub fn clear(&self) -> Result<u64> {
-        let in_use = self.inner.in_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        let in_use = self
+            .inner
+            .in_use
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         let scan = self.scan()?;
         let mut freed = 0;
         for (meta, paths) in scan.entries {
@@ -507,7 +687,12 @@ impl AudioCache {
     /// and, above the size cap, the least recently used entries. Entries in use are kept.
     pub fn enforce_limits(&self) -> Result<EvictionReport> {
         let limits = self.limits();
-        let in_use = self.inner.in_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        let in_use = self
+            .inner
+            .in_use
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         let mut report = EvictionReport::default();
         let mut scan = self.scan()?;
         for path in scan.junk.drain(..) {
@@ -554,7 +739,12 @@ impl AudioCache {
     /// recorded at download time.
     pub fn audit(&self) -> Result<AuditReport> {
         use sha2::Digest;
-        let in_use = self.inner.in_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        let in_use = self
+            .inner
+            .in_use
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         let mut report = AuditReport::default();
         for (meta, paths) in self.scan()?.entries {
             report.checked += 1;
@@ -602,9 +792,11 @@ mod tests {
         assert_eq!(limits.max_size_bytes, 512 * MIB);
         assert_eq!(limits.max_age, Duration::from_secs(72 * 3600));
         assert_eq!(limits.max_file_bytes, 128 * MIB);
-        let mut settings = AutomationSettings::default();
-        settings.cache_enabled = false;
-        settings.cache_max_file_mib = 0;
+        let settings = AutomationSettings {
+            cache_enabled: false,
+            cache_max_file_mib: 0,
+            ..Default::default()
+        };
         let limits = CacheLimits::from_settings(&settings);
         assert!(!limits.enabled);
         assert_eq!(limits.max_file_bytes, 0);

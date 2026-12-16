@@ -50,7 +50,9 @@ impl ProxyProtocol {
             "socks5" | "socks5h" => Ok(ProxyProtocol::Socks5),
             "http" => Ok(ProxyProtocol::Http),
             "https" => Ok(ProxyProtocol::Https),
-            other => Err(Error::Config(format!("unknown proxy protocol `{other}` (expected socks5, http or https)"))),
+            other => Err(Error::Config(format!(
+                "unknown proxy protocol `{other}` (expected socks5, http or https)"
+            ))),
         }
     }
 
@@ -150,11 +152,13 @@ impl BootstrapConfig {
     pub fn load_from_file(path: &Path) -> Result<BootstrapConfig> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| Error::Config(format!("cannot read {}: {e}", path.display())))?;
-        toml::from_str(&text).map_err(|e| Error::Config(format!("invalid config file {}: {e}", path.display())))
+        toml::from_str(&text)
+            .map_err(|e| Error::Config(format!("invalid config file {}: {e}", path.display())))
     }
 
     pub fn to_toml(&self) -> Result<String> {
-        toml::to_string_pretty(self).map_err(|e| Error::Config(format!("cannot serialise config: {e}")))
+        toml::to_string_pretty(self)
+            .map_err(|e| Error::Config(format!("cannot serialise config: {e}")))
     }
 
     pub fn write_to_file(&self, path: &Path) -> Result<()> {
@@ -167,11 +171,9 @@ impl BootstrapConfig {
     }
 
     pub fn bind_address(&self) -> Result<SocketAddr> {
-        let addr: SocketAddr = self
-            .server
-            .bind
-            .parse()
-            .map_err(|e| Error::Config(format!("invalid server.bind `{}`: {e}", self.server.bind)))?;
+        let addr: SocketAddr = self.server.bind.parse().map_err(|e| {
+            Error::Config(format!("invalid server.bind `{}`: {e}", self.server.bind))
+        })?;
         if !addr.ip().is_loopback() && !self.server.allow_lan {
             return Err(Error::Config(format!(
                 "server.bind `{}` is not loopback; set server.allow_lan = true to expose the dashboard to the LAN",
@@ -204,7 +206,8 @@ pub struct Settings {
 impl Settings {
     /// Merge a JSON object into these settings (`null` resets a field to its default).
     pub fn merge_json(&mut self, patch: serde_json::Value) -> Result<()> {
-        let mut current = serde_json::to_value(&*self).map_err(|e| Error::Internal(e.to_string()))?;
+        let mut current =
+            serde_json::to_value(&*self).map_err(|e| Error::Internal(e.to_string()))?;
         merge_values(&mut current, patch)?;
         clamp_json_numbers(&mut current);
         *self = serde_json::from_value(current)
@@ -215,10 +218,18 @@ impl Settings {
 
     /// Clamp values into their valid ranges (same ranges as [`NUMERIC_RANGES`]).
     pub fn normalise(&mut self) {
-        self.teamspeak.port = if self.teamspeak.port == 0 { DEFAULT_TS3_PORT } else { self.teamspeak.port };
-        self.teamspeak.connect_timeout_seconds = self.teamspeak.connect_timeout_seconds.clamp(1, 300);
+        self.teamspeak.port = if self.teamspeak.port == 0 {
+            DEFAULT_TS3_PORT
+        } else {
+            self.teamspeak.port
+        };
+        self.teamspeak.connect_timeout_seconds =
+            self.teamspeak.connect_timeout_seconds.clamp(1, 300);
         self.teamspeak.reconnect_min_seconds = self.teamspeak.reconnect_min_seconds.clamp(1, 3600);
-        self.teamspeak.reconnect_max_seconds = self.teamspeak.reconnect_max_seconds.clamp(self.teamspeak.reconnect_min_seconds, 86_400);
+        self.teamspeak.reconnect_max_seconds = self
+            .teamspeak
+            .reconnect_max_seconds
+            .clamp(self.teamspeak.reconnect_min_seconds, 86_400);
         self.proxy.retry_seconds = self.proxy.retry_seconds.clamp(1, 3600);
         self.proxy.test_interval_seconds = self.proxy.test_interval_seconds.clamp(5, 3600);
         self.audio.bitrate_bps = self.audio.bitrate_bps.clamp(16_000, 320_000);
@@ -238,7 +249,8 @@ impl Settings {
         self.automation.cache_max_size_mib = self.automation.cache_max_size_mib.clamp(16, 102_400);
         self.automation.cache_max_file_mib = self.automation.cache_max_file_mib.min(16_384);
         self.automation.prefetch_upcoming = self.automation.prefetch_upcoming.min(50);
-        self.automation.empty_channel_grace_seconds = self.automation.empty_channel_grace_seconds.min(86_400);
+        self.automation.empty_channel_grace_seconds =
+            self.automation.empty_channel_grace_seconds.min(86_400);
     }
 }
 
@@ -271,8 +283,12 @@ const NUMERIC_RANGES: &[(&str, f64, f64)] = &[
 fn clamp_json_numbers(value: &mut serde_json::Value) {
     for (path, min, max) in NUMERIC_RANGES {
         let (section, field) = path.split_once('.').expect("section.field");
-        let Some(field_value) = value.get_mut(section).and_then(|s| s.get_mut(field)) else { continue };
-        let Some(number) = field_value.as_f64() else { continue };
+        let Some(field_value) = value.get_mut(section).and_then(|s| s.get_mut(field)) else {
+            continue;
+        };
+        let Some(number) = field_value.as_f64() else {
+            continue;
+        };
         let clamped = number.clamp(*min, *max);
         if clamped == number {
             continue;
@@ -287,11 +303,16 @@ fn clamp_json_numbers(value: &mut serde_json::Value) {
 
 /// Replace `null` values by the default at that path, then merge `patch` into `base`.
 fn merge_values(base: &mut serde_json::Value, patch: serde_json::Value) -> Result<()> {
-    let defaults = serde_json::to_value(Settings::default()).map_err(|e| Error::Internal(e.to_string()))?;
+    let defaults =
+        serde_json::to_value(Settings::default()).map_err(|e| Error::Internal(e.to_string()))?;
     merge_inner(base, patch, &defaults)
 }
 
-fn merge_inner(base: &mut serde_json::Value, patch: serde_json::Value, defaults: &serde_json::Value) -> Result<()> {
+fn merge_inner(
+    base: &mut serde_json::Value,
+    patch: serde_json::Value,
+    defaults: &serde_json::Value,
+) -> Result<()> {
     match patch {
         serde_json::Value::Object(map) => {
             if !base.is_object() {
@@ -302,7 +323,12 @@ fn merge_inner(base: &mut serde_json::Value, patch: serde_json::Value, defaults:
                     .as_object_mut()
                     .expect("checked above")
                     .entry(key.clone())
-                    .or_insert_with(|| defaults.get(&key).cloned().unwrap_or(serde_json::Value::Null));
+                    .or_insert_with(|| {
+                        defaults
+                            .get(&key)
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null)
+                    });
                 let child_defaults = defaults.get(&key).unwrap_or(&serde_json::Value::Null);
                 if value.is_null() {
                     *entry = child_defaults.clone();
@@ -419,9 +445,12 @@ impl ProxySettings {
     /// Full reqwest proxy URL including credentials, e.g. `socks5://user:pw@127.0.0.1:10808`.
     pub fn proxy_url(&self) -> Result<String> {
         let endpoint = self.endpoint.trim();
-        let endpoint = if endpoint.contains("://") {
-            endpoint.to_string()
-        } else if endpoint.starts_with('[') || endpoint.matches(':').count() == 1 {
+        // An explicit scheme, a bracketed IPv6 address or `host:port` is complete; anything
+        // else is a bare host name (possibly IPv6 without brackets) and gets brackets.
+        let endpoint = if endpoint.contains("://")
+            || endpoint.starts_with('[')
+            || endpoint.matches(':').count() == 1
+        {
             endpoint.to_string()
         } else {
             format!("[{endpoint}]")
@@ -434,7 +463,11 @@ impl ProxySettings {
         if !self.username.is_empty() || !self.password.is_empty() {
             let user = urlencoding_override(&self.username);
             let pass = urlencoding_override(&self.password);
-            let credentials = if self.password.is_empty() { user } else { format!("{user}:{pass}") };
+            let credentials = if self.password.is_empty() {
+                user
+            } else {
+                format!("{user}:{pass}")
+            };
             Ok(format!("{scheme}://{credentials}@{endpoint}"))
         } else {
             Ok(format!("{scheme}://{endpoint}"))
@@ -447,7 +480,9 @@ fn urlencoding_override(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -610,22 +645,13 @@ impl Default for AutomationSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RadioSettings {
     /// Play the radio when the queue is empty.
     pub auto_dj: bool,
     /// Station id used for Auto-DJ (empty = the first station).
     pub auto_dj_station: String,
-}
-
-impl Default for RadioSettings {
-    fn default() -> Self {
-        Self {
-            auto_dj: false,
-            auto_dj_station: String::new(),
-        }
-    }
 }
 
 /// Optional modules that are not part of the core music path.
@@ -676,7 +702,8 @@ impl DataPaths {
 
     pub fn ensure_created(&self) -> Result<()> {
         for dir in self.all_dirs() {
-            std::fs::create_dir_all(&dir).map_err(|e| Error::Config(format!("cannot create {}: {e}", dir.display())))?;
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| Error::Config(format!("cannot create {}: {e}", dir.display())))?;
         }
         Ok(())
     }
@@ -731,7 +758,8 @@ impl DataPaths {
 pub fn default_data_dir() -> Result<PathBuf> {
     #[cfg(windows)]
     {
-        let program_data = std::env::var_os("ProgramData").ok_or_else(|| Error::Config("%ProgramData% is not set".into()))?;
+        let program_data = std::env::var_os("ProgramData")
+            .ok_or_else(|| Error::Config("%ProgramData% is not set".into()))?;
         return Ok(PathBuf::from(program_data).join("ModernTS3MusicBot"));
     }
     #[cfg(not(windows))]
@@ -741,8 +769,13 @@ pub fn default_data_dir() -> Result<PathBuf> {
                 return Ok(PathBuf::from(xdg).join("cadence"));
             }
         }
-        let home = std::env::var("HOME").map_err(|_| Error::Config("neither CADENCE_DATA_DIR, XDG_DATA_HOME nor HOME is set".into()))?;
-        Ok(PathBuf::from(home).join(".local").join("share").join("cadence"))
+        let home = std::env::var("HOME").map_err(|_| {
+            Error::Config("neither CADENCE_DATA_DIR, XDG_DATA_HOME nor HOME is set".into())
+        })?;
+        Ok(PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("cadence"))
     }
 }
 
@@ -770,11 +803,17 @@ mod tests {
         p.protocol = ProxyProtocol::Http;
         p.username = "user@x".into();
         p.password = "p:w".into();
-        assert_eq!(p.proxy_url().unwrap(), "http://user%40x:p%3Aw@127.0.0.1:10808");
+        assert_eq!(
+            p.proxy_url().unwrap(),
+            "http://user%40x:p%3Aw@127.0.0.1:10808"
+        );
         p.endpoint = "[::1]".into();
         assert_eq!(p.proxy_url().unwrap(), "http://user%40x:p%3Aw@[::1]");
         p.endpoint = "proxy.local:3128".into();
-        assert_eq!(p.proxy_url().unwrap(), "http://user%40x:p%3Aw@proxy.local:3128");
+        assert_eq!(
+            p.proxy_url().unwrap(),
+            "http://user%40x:p%3Aw@proxy.local:3128"
+        );
         let mut socks = ProxySettings::default();
         assert_eq!(socks.proxy_url().unwrap(), "socks5h://127.0.0.1:10808");
         socks.remote_dns = false;
@@ -792,13 +831,17 @@ mod tests {
         assert_eq!(s.teamspeak.nickname, "Jukebox");
         assert_eq!(s.audio.volume, 42);
         // null resets to default
-        s.merge_json(serde_json::json!({"audio": {"volume": null}})).unwrap();
+        s.merge_json(serde_json::json!({"audio": {"volume": null}}))
+            .unwrap();
         assert_eq!(s.audio.volume, Settings::default().audio.volume);
         // out-of-range values are clamped
-        s.merge_json(serde_json::json!({"audio": {"volume": 999}})).unwrap();
+        s.merge_json(serde_json::json!({"audio": {"volume": 999}}))
+            .unwrap();
         assert_eq!(s.audio.volume, 150);
         // wrong type is rejected
-        assert!(s.merge_json(serde_json::json!({"audio": {"volume": "loud"}})).is_err());
+        assert!(s
+            .merge_json(serde_json::json!({"audio": {"volume": "loud"}}))
+            .is_err());
     }
 
     #[test]

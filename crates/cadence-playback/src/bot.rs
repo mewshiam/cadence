@@ -48,8 +48,23 @@ pub struct MusicBot {
 }
 
 impl MusicBot {
-    pub fn new(engine: cadence_ts3::TsEngine, player: Player, storage: Arc<Storage>, commands: Arc<CommandHandler>, settings: BotSettings) -> Self {
-        Self { engine, player, storage, commands, settings, paused_by_automation: false, paused_by_disconnect: false, empty_since: None }
+    pub fn new(
+        engine: cadence_ts3::TsEngine,
+        player: Player,
+        storage: Arc<Storage>,
+        commands: Arc<CommandHandler>,
+        settings: BotSettings,
+    ) -> Self {
+        Self {
+            engine,
+            player,
+            storage,
+            commands,
+            settings,
+            paused_by_automation: false,
+            paused_by_disconnect: false,
+            empty_since: None,
+        }
     }
 
     /// Run until `shutdown` resolves to true. The engine and the player tasks keep running.
@@ -87,30 +102,52 @@ impl MusicBot {
     async fn on_engine_event(&mut self, event: cadence_ts3::BotEvent) {
         use cadence_ts3::BotEvent;
         match event {
-            BotEvent::Chat { target, invoker_id, invoker_name, invoker_uid, text } => {
+            BotEvent::Chat {
+                target,
+                invoker_id,
+                invoker_name,
+                invoker_uid,
+                text,
+            } => {
                 let status = self.engine.status();
                 let own_uid = status.unique_id.clone();
-                let server_groups = status.clients.iter().find(|client| client.id == invoker_id).map(|client| client.server_groups.clone()).unwrap_or_default();
+                let server_groups = status
+                    .clients
+                    .iter()
+                    .find(|client| client.id == invoker_id)
+                    .map(|client| client.server_groups.clone())
+                    .unwrap_or_default();
                 drop(status);
                 if invoker_uid.as_deref() == Some(own_uid.as_str()) {
                     return;
                 }
                 let unique_id = invoker_uid.unwrap_or_default();
                 let roles = self.storage.list_roles().await.unwrap_or_default();
-                let actor = Actor::teamspeak(&invoker_name, &unique_id, invoker_id, server_groups, &roles);
+                let actor =
+                    Actor::teamspeak(&invoker_name, &unique_id, invoker_id, server_groups, &roles);
                 let scope = match target {
                     MessageKind::Client(id) => format!("client:{id}"),
                     MessageKind::Channel => "channel".to_string(),
                     MessageKind::Server => "server".to_string(),
                 };
-                let reply_target = reply_target(target, invoker_id, self.commands.reply_in_channel());
+                let reply_target =
+                    reply_target(target, invoker_id, self.commands.reply_in_channel());
                 let lines = self.commands.handle(&actor, &text, &scope).await;
                 for line in lines {
-                    let _ = self.engine.send(cadence_ts3::EngineCommand::SendMessage { target: reply_target.clone(), text: line }).await;
+                    let _ = self
+                        .engine
+                        .send(cadence_ts3::EngineCommand::SendMessage {
+                            target: reply_target,
+                            text: line,
+                        })
+                        .await;
                 }
             }
             BotEvent::Connected { server, channel } => {
-                let _ = self.storage.activity_add("teamspeak", &format!("Connected to {server} in {channel}")).await;
+                let _ = self
+                    .storage
+                    .activity_add("teamspeak", &format!("Connected to {server} in {channel}"))
+                    .await;
                 if self.paused_by_disconnect {
                     self.paused_by_disconnect = false;
                     if !self.paused_by_automation {
@@ -119,7 +156,10 @@ impl MusicBot {
                 }
             }
             BotEvent::Disconnected { reason } => {
-                let _ = self.storage.activity_add("teamspeak", &format!("Disconnected: {reason}")).await;
+                let _ = self
+                    .storage
+                    .activity_add("teamspeak", &format!("Disconnected: {reason}"))
+                    .await;
                 if self.player.state().status == PlaybackStatus::Playing {
                     self.paused_by_disconnect = true;
                     self.player.pause().await;
@@ -128,39 +168,76 @@ impl MusicBot {
             BotEvent::Error(error) => {
                 tracing::warn!(target: "cadence::bot", "TeamSpeak: {error}");
             }
-            BotEvent::CanSendAudio(_) | BotEvent::ClientJoined(_) | BotEvent::ClientLeft { .. } | BotEvent::ClientMoved { .. } | BotEvent::BotMoved { .. } => {}
+            BotEvent::CanSendAudio(_)
+            | BotEvent::ClientJoined(_)
+            | BotEvent::ClientLeft { .. }
+            | BotEvent::ClientMoved { .. }
+            | BotEvent::BotMoved { .. } => {}
         }
     }
 
     async fn on_player_event(&mut self, event: PlayerEvent) {
         match event {
-            PlayerEvent::TrackStarted { track, source, requested_by_name, .. } => {
-                let _ = self.storage.activity_add("player", &format!("Playing {}", track.display_title())).await;
+            PlayerEvent::TrackStarted {
+                track,
+                source,
+                requested_by_name,
+                ..
+            } => {
+                let _ = self
+                    .storage
+                    .activity_add("player", &format!("Playing {}", track.display_title()))
+                    .await;
                 if self.settings.set_description {
-                    let _ = self.engine.send(cadence_ts3::EngineCommand::SetDescription { description: format!("♪ {}", track.display_title()) }).await;
+                    let _ = self
+                        .engine
+                        .send(cadence_ts3::EngineCommand::SetDescription {
+                            description: format!("♪ {}", track.display_title()),
+                        })
+                        .await;
                 }
                 if !self.settings.announce_track {
                     return;
                 }
                 if source == Source::Radio {
-                    self.engine.say(format!("Radio: {}", track.display_title())).await;
+                    self.engine
+                        .say(format!("Radio: {}", track.display_title()))
+                        .await;
                 } else {
-                    let requester = requested_by_name.filter(|_| self.commands.show_requester()).map(|name| format!(" (requested by {name})")).unwrap_or_default();
-                    self.engine.say(format!("Now playing: {}{requester}", track.display_title())).await;
+                    let requester = requested_by_name
+                        .filter(|_| self.commands.show_requester())
+                        .map(|name| format!(" (requested by {name})"))
+                        .unwrap_or_default();
+                    self.engine
+                        .say(format!("Now playing: {}{requester}", track.display_title()))
+                        .await;
                 }
             }
-            PlayerEvent::TrackFinished { reason: EndReason::Stopped, .. } => {
+            PlayerEvent::TrackFinished {
+                reason: EndReason::Stopped,
+                ..
+            } => {
                 if self.settings.set_description {
-                    let _ = self.engine.send(cadence_ts3::EngineCommand::SetDescription { description: String::new() }).await;
+                    let _ = self
+                        .engine
+                        .send(cadence_ts3::EngineCommand::SetDescription {
+                            description: String::new(),
+                        })
+                        .await;
                 }
             }
             PlayerEvent::RadioStarted(station) => {
-                let _ = self.storage.activity_add("radio", &format!("Radio {}", station.name)).await;
+                let _ = self
+                    .storage
+                    .activity_add("radio", &format!("Radio {}", station.name))
+                    .await;
             }
             PlayerEvent::Error(message) => {
                 let _ = self.storage.activity_add("error", &message).await;
             }
-            PlayerEvent::RadioStopped | PlayerEvent::QueueChanged | PlayerEvent::TrackFinished { .. } => {}
+            PlayerEvent::RadioStopped
+            | PlayerEvent::QueueChanged
+            | PlayerEvent::TrackFinished { .. } => {}
         }
     }
 
@@ -184,7 +261,10 @@ impl MusicBot {
             }
         } else if !empty {
             self.empty_since = None;
-            if listeners > 0 && self.paused_by_automation && self.settings.resume_when_listeners_return {
+            if listeners > 0
+                && self.paused_by_automation
+                && self.settings.resume_when_listeners_return
+            {
                 self.paused_by_automation = false;
                 self.player.resume().await;
                 tracing::info!(target: "cadence::bot", "resumed: listeners are back");

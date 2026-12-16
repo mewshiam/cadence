@@ -11,13 +11,49 @@ use cadence_core::Track;
 
 /// Words that describe the presentation of a track (the video, the cover art...) rather than
 /// the recording; they differ freely between providers.
-const NOISE: &[&str] = &["official", "video", "audio", "lyrics", "lyric", "hd", "hq", "4k", "explicit", "remastered", "visualizer", "vevo", "topic", "videoclip"];
+const NOISE: &[&str] = &[
+    "official",
+    "video",
+    "audio",
+    "lyrics",
+    "lyric",
+    "hd",
+    "hq",
+    "4k",
+    "explicit",
+    "remastered",
+    "visualizer",
+    "vevo",
+    "topic",
+    "videoclip",
+    "remaster",
+    "remasters",
+    "reissue",
+    "restored",
+];
 
 /// Words that name a different version of a track. Both sides must agree on them, otherwise a
 /// remix is accepted for the original song.
 const VERSIONS: &[&str] = &[
-    "remix", "remixes", "acoustic", "cover", "instrumental", "karaoke", "slowed", "sped", "extended", "reprise", "demo", "edit", "live", "version",
-    "acapella", "mashup", "medley", "orchestral", "clean", "remaster",
+    "remix",
+    "remixes",
+    "acoustic",
+    "cover",
+    "instrumental",
+    "karaoke",
+    "slowed",
+    "sped",
+    "extended",
+    "reprise",
+    "demo",
+    "edit",
+    "live",
+    "version",
+    "acapella",
+    "mashup",
+    "medley",
+    "orchestral",
+    "clean",
 ];
 
 /// The facts a match is judged on.
@@ -30,7 +66,11 @@ pub struct TrackFacts<'a> {
 
 impl<'a> From<&'a Track> for TrackFacts<'a> {
     fn from(track: &'a Track) -> Self {
-        Self { title: &track.title, artist: &track.artist, duration_ms: track.duration_ms }
+        Self {
+            title: &track.title,
+            artist: &track.artist,
+            duration_ms: track.duration_ms,
+        }
     }
 }
 
@@ -53,7 +93,11 @@ fn words(text: &str) -> Vec<String> {
     strip_brackets(text)
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty() && !NOISE.contains(&word) && !matches!(*word, "feat" | "ft" | "featuring"))
+        .filter(|word| {
+            !word.is_empty()
+                && !NOISE.contains(word)
+                && !matches!(*word, "feat" | "ft" | "featuring")
+        })
         .map(str::to_string)
         .collect()
 }
@@ -73,7 +117,9 @@ pub fn normalise_artist(text: &str) -> String {
 fn split(title: &str, artist: &str) -> (Vec<String>, Vec<String>) {
     let artist = words(artist);
     for separator in [" - ", " — ", " – "] {
-        let Some((left, right)) = title.split_once(separator) else { continue };
+        let Some((left, right)) = title.split_once(separator) else {
+            continue;
+        };
         let left_words = words(left);
         let right_words = words(right);
         if left_words.is_empty() || right_words.is_empty() {
@@ -84,7 +130,8 @@ fn split(title: &str, artist: &str) -> (Vec<String>, Vec<String>) {
         }
         // "Lady Gaga, Ariana Grande - Rain On Me" by "Lady Gaga": the title carries the whole
         // artist line and the track's own name follows the dash.
-        let carries_artist = artist.iter().all(|word| left_words.contains(word)) || left_words.iter().all(|word| artist.contains(word));
+        let carries_artist = artist.iter().all(|word| left_words.contains(word))
+            || left_words.iter().all(|word| artist.contains(word));
         if carries_artist {
             return (right_words, artist);
         }
@@ -148,7 +195,12 @@ fn similarity_of(na: &str, nb: &str) -> f64 {
 /// Version words of the whole title, brackets included: "(Kaskade Remix)" is a different
 /// recording even though the brackets are ignored for the title itself.
 fn version_words(title: &str) -> HashSet<String> {
-    title.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| VERSIONS.contains(w)).map(str::to_string).collect()
+    title
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| VERSIONS.contains(w))
+        .map(str::to_string)
+        .collect()
 }
 
 fn duration_score(reference: u64, candidate: u64) -> f64 {
@@ -172,8 +224,10 @@ pub fn confidence(reference: &TrackFacts, candidate: &TrackFacts) -> u8 {
 
     // Providers often put the artist in front of the title; drop it on both sides so that
     // "Artist - Song" and "Song" compare as equal.
-    let reference_title = strip_leading_artist(&reference_title_words, &reference_artist_words).join(" ");
-    let candidate_title = strip_leading_artist(&candidate_title_words, &candidate_artist_words).join(" ");
+    let reference_title =
+        strip_leading_artist(&reference_title_words, &reference_artist_words).join(" ");
+    let candidate_title =
+        strip_leading_artist(&candidate_title_words, &candidate_artist_words).join(" ");
     let mut title = similarity_of(&reference_title, &candidate_title);
 
     // A remix, a live recording or a cover is a different track.
@@ -189,8 +243,15 @@ pub fn confidence(reference: &TrackFacts, candidate: &TrackFacts) -> u8 {
         let shared = a.intersection(&b).count() as f64;
         // "A" and "A, B" (a featured guest) name the same main artist.
         let subset = a.is_subset(&b) || b.is_subset(&a);
-        let overlap = if subset { 1.0 } else { 2.0 * shared / (a.len() + b.len()) as f64 };
-        overlap.max(similarity_of(&reference_artist_words.join(" "), &candidate_artist_words.join(" ")))
+        let overlap = if subset {
+            1.0
+        } else {
+            2.0 * shared / (a.len() + b.len()) as f64
+        };
+        overlap.max(similarity_of(
+            &reference_artist_words.join(" "),
+            &candidate_artist_words.join(" "),
+        ))
     };
     let duration = duration_score(reference.duration_ms, candidate.duration_ms);
 
@@ -207,8 +268,14 @@ pub fn confidence(reference: &TrackFacts, candidate: &TrackFacts) -> u8 {
 }
 
 /// Pick the candidate that is most likely the same recording as `reference`, with its score.
-pub fn best_match<'a>(reference: &TrackFacts, candidates: impl IntoIterator<Item = &'a Track>) -> Option<(&'a Track, u8)> {
-    candidates.into_iter().map(|track| (track, confidence(reference, &TrackFacts::from(track)))).max_by_key(|(_, score)| *score)
+pub fn best_match<'a>(
+    reference: &TrackFacts,
+    candidates: impl IntoIterator<Item = &'a Track>,
+) -> Option<(&'a Track, u8)> {
+    candidates
+        .into_iter()
+        .map(|track| (track, confidence(reference, &TrackFacts::from(track))))
+        .max_by_key(|(_, score)| *score)
 }
 
 #[cfg(test)]
@@ -217,39 +284,104 @@ mod tests {
     use cadence_core::ProviderKind;
 
     fn score(reference: (&str, &str, u64), candidate: (&str, &str, u64)) -> u8 {
-        confidence(&TrackFacts { title: reference.0, artist: reference.1, duration_ms: reference.2 }, &TrackFacts { title: candidate.0, artist: candidate.1, duration_ms: candidate.2 })
+        confidence(
+            &TrackFacts {
+                title: reference.0,
+                artist: reference.1,
+                duration_ms: reference.2,
+            },
+            &TrackFacts {
+                title: candidate.0,
+                artist: candidate.1,
+                duration_ms: candidate.2,
+            },
+        )
     }
 
     #[test]
     fn identical_tracks_score_full_confidence() {
-        assert_eq!(score(("Never Gonna Give You Up", "Rick Astley", 212_000), ("Never Gonna Give You Up", "Rick Astley", 212_000)), 100);
+        assert_eq!(
+            score(
+                ("Never Gonna Give You Up", "Rick Astley", 212_000),
+                ("Never Gonna Give You Up", "Rick Astley", 212_000)
+            ),
+            100
+        );
     }
 
     #[test]
     fn presentation_words_and_the_channel_name_do_not_matter() {
-        let s = score(("Never Gonna Give You Up", "Rick Astley", 212_000), ("Rick Astley - Never Gonna Give You Up (Official Video) [4K Remastered]", "Rick Astley - Topic", 213_000));
+        let s = score(
+            ("Never Gonna Give You Up", "Rick Astley", 212_000),
+            (
+                "Rick Astley - Never Gonna Give You Up (Official Video) [4K Remastered]",
+                "Rick Astley - Topic",
+                213_000,
+            ),
+        );
         assert!(s >= 90, "score {s}");
-        let s = score(("Bohemian Rhapsody", "Queen", 354_000), ("Queen - Bohemian Rhapsody (Official Video Remastered)", "Queen Official", 355_000));
+        let s = score(
+            ("Bohemian Rhapsody", "Queen", 354_000),
+            (
+                "Queen - Bohemian Rhapsody (Official Video Remastered)",
+                "Queen Official",
+                355_000,
+            ),
+        );
         assert!(s >= 90, "score {s}");
+    }
+
+    #[test]
+    fn a_remaster_is_the_same_recording() {
+        // YouTube titles the official upload "Never Gonna Give You Up (2022 Remaster)".
+        let s = score(
+            ("Never Gonna Give You Up", "Rick Astley", 212_000),
+            (
+                "Never Gonna Give You Up (2022 Remaster)",
+                "Rick Astley",
+                213_000,
+            ),
+        );
+        assert!(s >= 95, "score {s}");
     }
 
     #[test]
     fn a_different_version_is_not_the_same_track() {
         let original = ("Believer", "Imagine Dragons", 204_000);
-        let remix = score(original, ("Believer (Kaskade Remix)", "Imagine Dragons", 210_000));
+        let remix = score(
+            original,
+            ("Believer (Kaskade Remix)", "Imagine Dragons", 210_000),
+        );
         let live = score(original, ("Believer (Live)", "Imagine Dragons", 260_000));
         assert!(remix < 70, "remix {remix}");
         assert!(live < 70, "live {live}");
         // The same version on both sides is fine.
-        let same = score(("Believer (Kaskade Remix)", "Imagine Dragons", 210_000), ("Imagine Dragons - Believer (Kaskade Remix)", "Imagine Dragons", 211_000));
+        let same = score(
+            ("Believer (Kaskade Remix)", "Imagine Dragons", 210_000),
+            (
+                "Imagine Dragons - Believer (Kaskade Remix)",
+                "Imagine Dragons",
+                211_000,
+            ),
+        );
         assert!(same >= 90, "same {same}");
     }
 
     #[test]
     fn the_same_title_by_another_artist_is_rejected() {
-        let s = score(("Hallelujah", "Leonard Cohen", 312_000), ("Hallelujah", "Jeff Buckley", 366_000));
+        let s = score(
+            ("Hallelujah", "Leonard Cohen", 312_000),
+            ("Hallelujah", "Jeff Buckley", 366_000),
+        );
         assert!(s < 50, "score {s}");
-        let s = score(("Hallelujah", "Leonard Cohen", 312_000), ("Hallelujah (Official Lyric Video)", "Leonard Cohen", 314_000));
+        let s = score(
+            ("Hallelujah", "Leonard Cohen", 312_000),
+            (
+                "Hallelujah (Official Lyric Video)",
+                "Leonard Cohen",
+                314_000,
+            ),
+        );
         assert!(s >= 90, "score {s}");
     }
 
@@ -263,7 +395,14 @@ mod tests {
 
     #[test]
     fn a_featured_guest_does_not_split_the_artist() {
-        let s = score(("Rain On Me", "Lady Gaga, Ariana Grande", 202_000), ("Lady Gaga, Ariana Grande - Rain On Me (Official Music Video)", "Lady Gaga", 203_000));
+        let s = score(
+            ("Rain On Me", "Lady Gaga, Ariana Grande", 202_000),
+            (
+                "Lady Gaga, Ariana Grande - Rain On Me (Official Music Video)",
+                "Lady Gaga",
+                203_000,
+            ),
+        );
         assert!(s >= 85, "score {s}");
     }
 
@@ -294,8 +433,20 @@ mod tests {
             live: false,
             content_type: None,
         };
-        let tracks = vec![track("1", "Song (Live)", "Artist", 260_000), track("2", "Song", "Artist", 201_000), track("3", "Song", "Someone Else", 200_000)];
-        let (best, score) = best_match(&TrackFacts { title: "Song", artist: "Artist", duration_ms: 200_000 }, &tracks).unwrap();
+        let tracks = vec![
+            track("1", "Song (Live)", "Artist", 260_000),
+            track("2", "Song", "Artist", 201_000),
+            track("3", "Song", "Someone Else", 200_000),
+        ];
+        let (best, score) = best_match(
+            &TrackFacts {
+                title: "Song",
+                artist: "Artist",
+                duration_ms: 200_000,
+            },
+            &tracks,
+        )
+        .unwrap();
         assert_eq!(best.id, "2");
         assert!(score >= 95);
     }

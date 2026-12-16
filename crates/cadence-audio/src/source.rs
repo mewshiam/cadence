@@ -29,7 +29,14 @@ pub struct StreamMediaSource {
 
 impl StreamMediaSource {
     pub fn new(stream: ByteStream) -> Self {
-        Self { stream: std::sync::Mutex::new(stream), buffer: BytesMut::new(), chunk: None, eof: false, handle: tokio::runtime::Handle::current(), consumed: Arc::new(AtomicU64::new(0)) }
+        Self {
+            stream: std::sync::Mutex::new(stream),
+            buffer: BytesMut::new(),
+            chunk: None,
+            eof: false,
+            handle: tokio::runtime::Handle::current(),
+            consumed: Arc::new(AtomicU64::new(0)),
+        }
     }
 
     /// Bytes handed out so far (for progress estimates on endless streams).
@@ -45,14 +52,17 @@ impl StreamMediaSource {
             self.buffer.extend_from_slice(&chunk);
             return Ok(chunk.len());
         }
-        let mut stream = self.stream.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut stream = self
+            .stream
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         match self.handle.block_on(StreamExt::next(&mut *stream)) {
             Some(Ok(bytes)) => {
                 let len = bytes.len();
                 self.buffer.extend_from_slice(&bytes);
                 Ok(len)
             }
-            Some(Err(e)) => Err(io::Error::new(io::ErrorKind::Other, e.to_string())),
+            Some(Err(e)) => Err(io::Error::other(e.to_string())),
             None => {
                 self.eof = true;
                 Ok(0)
@@ -78,7 +88,10 @@ impl Read for StreamMediaSource {
 
 impl Seek for StreamMediaSource {
     fn seek(&mut self, _: SeekFrom) -> io::Result<u64> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "the stream cannot seek"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the stream cannot seek",
+        ))
     }
 }
 
@@ -113,18 +126,51 @@ const WINDOW: u64 = 256 * 1024;
 
 impl HttpRangeSource {
     /// Open the URL and learn its length with a 1-byte range request.
-    pub async fn open(client: Arc<MediaHttpClient>, url: Url, headers: Vec<(String, String)>) -> Result<Self> {
-        let probe: Vec<(&str, &str)> = std::iter::once(("Range", "bytes=0-0")).chain(headers.iter().map(|(k, v)| (k.as_str(), v.as_str()))).collect();
+    pub async fn open(
+        client: Arc<MediaHttpClient>,
+        url: Url,
+        headers: Vec<(String, String)>,
+    ) -> Result<Self> {
+        let probe: Vec<(&str, &str)> = std::iter::once(("Range", "bytes=0-0"))
+            .chain(headers.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .collect();
         let response = client.get_with_headers(&url, &probe).await?;
         let status = response.status();
         if !(status.is_success() || status.as_u16() == 206) {
-            return Err(Error::Network(format!("{} responded {}", redact(&url.to_string()), status)));
+            return Err(Error::Network(format!(
+                "{} responded {}",
+                redact(url.as_ref()),
+                status
+            )));
         }
-        let length = match response.headers().get("content-range").and_then(|v| v.to_str().ok()) {
-            Some(range) => range.rsplit('/').next().and_then(|total| total.parse().ok()).ok_or_else(|| Error::Audio("server sent an unusable Content-Range".into()))?,
-            None => response.content_length().ok_or_else(|| Error::Audio(format!("{} does not report a length and cannot be seeked", redact(&url.to_string()))))?,
+        let length = match response
+            .headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok())
+        {
+            Some(range) => range
+                .rsplit('/')
+                .next()
+                .and_then(|total| total.parse().ok())
+                .ok_or_else(|| Error::Audio("server sent an unusable Content-Range".into()))?,
+            None => response.content_length().ok_or_else(|| {
+                Error::Audio(format!(
+                    "{} does not report a length and cannot be seeked",
+                    redact(url.as_ref())
+                ))
+            })?,
         };
-        Ok(Self { client, url, headers, length, position: 0, buffer: BytesMut::new(), buffer_start: 0, window: WINDOW, handle: tokio::runtime::Handle::current() })
+        Ok(Self {
+            client,
+            url,
+            headers,
+            length,
+            position: 0,
+            buffer: BytesMut::new(),
+            buffer_start: 0,
+            window: WINDOW,
+            handle: tokio::runtime::Handle::current(),
+        })
     }
 
     pub fn len(&self) -> u64 {
@@ -142,22 +188,31 @@ impl HttpRangeSource {
             return Ok(0);
         }
         let range = format!("bytes={start}-{}", end - 1);
-        let refs: Vec<(&str, &str)> = std::iter::once(("Range", range.as_str())).chain(self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str()))).collect();
+        let refs: Vec<(&str, &str)> = std::iter::once(("Range", range.as_str()))
+            .chain(self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .collect();
         let url = self.url.clone();
         let client = self.client.clone();
-        let response = self.handle.block_on(client.get_with_headers(&url, &refs)).map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+        let response = self
+            .handle
+            .block_on(client.get_with_headers(&url, &refs))
+            .map_err(|e| io::Error::other(e.to_string()))?;
         let status = response.status();
         if status.as_u16() != 206 && !(status.is_success() && start == 0 && end == self.length) {
-            return Err(io::Error::new(io::ErrorKind::Other, format!("range request answered with {status}")));
+            return Err(io::Error::other(format!(
+                "range request answered with {status}"
+            )));
         }
-        let bytes = self.handle.block_on(response.bytes()).map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+        let bytes = self
+            .handle
+            .block_on(response.bytes())
+            .map_err(|e| io::Error::other(e.to_string()))?;
         let len = bytes.len();
         self.buffer.clear();
         self.buffer.extend_from_slice(&bytes);
         self.buffer_start = start;
         Ok(len)
     }
-
 }
 
 impl Read for HttpRangeSource {
@@ -188,7 +243,10 @@ impl Seek for HttpRangeSource {
             SeekFrom::End(n) => self.length as i64 + n,
         };
         if target < 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "seek before start"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "seek before start",
+            ));
         }
         self.position = target as u64;
         Ok(self.position)
@@ -219,12 +277,32 @@ mod tests {
             get(move |headers: axum::http::HeaderMap| {
                 let payload = served.clone();
                 async move {
-                    let range = headers.get("range").and_then(|r| r.to_str().ok()).unwrap_or("").to_string();
-                    let (start, end) = range.trim_start_matches("bytes=").split_once('-').map(|(a, b)| (a.parse::<usize>().unwrap_or(0), b.parse::<usize>().unwrap_or(payload.len() - 1))).unwrap_or((0, payload.len() - 1));
+                    let range = headers
+                        .get("range")
+                        .and_then(|r| r.to_str().ok())
+                        .unwrap_or("")
+                        .to_string();
+                    let (start, end) = range
+                        .trim_start_matches("bytes=")
+                        .split_once('-')
+                        .map(|(a, b)| {
+                            (
+                                a.parse::<usize>().unwrap_or(0),
+                                b.parse::<usize>().unwrap_or(payload.len() - 1),
+                            )
+                        })
+                        .unwrap_or((0, payload.len() - 1));
                     let body = payload[start..=end.min(payload.len() - 1)].to_vec();
                     (
                         axum::http::StatusCode::PARTIAL_CONTENT,
-                        [(axum::http::header::CONTENT_RANGE, format!("bytes {start}-{}/{}", end.min(payload.len() - 1), payload.len()))],
+                        [(
+                            axum::http::header::CONTENT_RANGE,
+                            format!(
+                                "bytes {start}-{}/{}",
+                                end.min(payload.len() - 1),
+                                payload.len()
+                            ),
+                        )],
                         body,
                     )
                 }
@@ -233,8 +311,21 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client = Arc::new(MediaHttpClient::new(&cadence_core::ProxySettings { enabled: false, ..Default::default() }).unwrap().without_ssrf_check());
-        let source = HttpRangeSource::open(client, Url::parse(&format!("http://{address}/file")).unwrap(), vec![]).await.unwrap();
+        let client = Arc::new(
+            MediaHttpClient::new(&cadence_core::ProxySettings {
+                enabled: false,
+                ..Default::default()
+            })
+            .unwrap()
+            .without_ssrf_check(),
+        );
+        let source = HttpRangeSource::open(
+            client,
+            Url::parse(&format!("http://{address}/file")).unwrap(),
+            vec![],
+        )
+        .await
+        .unwrap();
         assert_eq!(source.len(), 1_000_000);
         // Range requests block on the runtime handle, so the source is read from a blocking
         // thread, exactly as the decoder thread does.

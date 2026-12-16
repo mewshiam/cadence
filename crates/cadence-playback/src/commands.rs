@@ -9,7 +9,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cadence_cache::AudioCache;
-use cadence_core::{format_duration, parse_position, Actor, CommandSettings, Error, Permission, RadioStation, RepeatMode, Result, Track};
+use cadence_core::{
+    format_duration, parse_position, Actor, CommandSettings, Error, Permission, RadioStation,
+    RepeatMode, Result, Track,
+};
 use cadence_providers::ProviderRegistry;
 use cadence_storage::Storage;
 use chrono::Utc;
@@ -86,9 +89,15 @@ pub fn parse(prefix: &str, text: &str) -> Option<ChatCommand> {
         "volume" | "vol" | "v" => {
             if argument.is_empty() {
                 ChatCommand::Volume(None)
-            } else if let Some(delta) = argument.strip_prefix('+').and_then(|value| value.trim().parse::<i16>().ok()) {
+            } else if let Some(delta) = argument
+                .strip_prefix('+')
+                .and_then(|value| value.trim().parse::<i16>().ok())
+            {
                 ChatCommand::Volume(Some(VolumeChange::By(delta)))
-            } else if let Some(delta) = argument.strip_prefix('-').and_then(|value| value.trim().parse::<i16>().ok()) {
+            } else if let Some(delta) = argument
+                .strip_prefix('-')
+                .and_then(|value| value.trim().parse::<i16>().ok())
+            {
                 ChatCommand::Volume(Some(VolumeChange::By(-delta)))
             } else {
                 ChatCommand::Volume(Some(VolumeChange::Set(argument.parse::<i16>().ok()?)))
@@ -113,7 +122,9 @@ pub fn parse(prefix: &str, text: &str) -> Option<ChatCommand> {
         }
         "search" | "find" | "yt" => ChatCommand::Search(argument.to_string()),
         "pick" | "select" => ChatCommand::Pick(number()?),
-        "playlist" | "pl" => ChatCommand::Playlist(argument.split_whitespace().map(str::to_string).collect()),
+        "playlist" | "pl" => {
+            ChatCommand::Playlist(argument.split_whitespace().map(str::to_string).collect())
+        }
         "radio" => ChatCommand::Radio(argument.split_whitespace().map(str::to_string).collect()),
         "help" | "commands" | "?" => ChatCommand::Help(argument.to_ascii_lowercase()),
         "stats" | "info" => ChatCommand::Stats,
@@ -126,13 +137,21 @@ pub fn parse(prefix: &str, text: &str) -> Option<ChatCommand> {
 /// The permission a command needs, used by `!help` to list only what the user may do.
 fn permission_of(command: &ChatCommand) -> Permission {
     match command {
-        ChatCommand::Play(_) | ChatCommand::Search(_) | ChatCommand::Pick(_) => Permission::RequestMusic,
+        ChatCommand::Play(_) | ChatCommand::Search(_) | ChatCommand::Pick(_) => {
+            Permission::RequestMusic
+        }
         ChatCommand::PlayNext(_) => Permission::PlayNext,
-        ChatCommand::Pause | ChatCommand::Resume | ChatCommand::Stop | ChatCommand::Seek(_) | ChatCommand::Volume(_) => Permission::ControlPlayback,
+        ChatCommand::Pause
+        | ChatCommand::Resume
+        | ChatCommand::Stop
+        | ChatCommand::Seek(_)
+        | ChatCommand::Volume(_) => Permission::ControlPlayback,
         ChatCommand::Skip => Permission::VoteSkip,
         ChatCommand::Previous => Permission::PreviousTrack,
         ChatCommand::Shuffle | ChatCommand::Repeat(_) => Permission::ControlQueueMode,
-        ChatCommand::Clear | ChatCommand::Remove(_) | ChatCommand::Move(_, _) => Permission::ManageQueue,
+        ChatCommand::Clear | ChatCommand::Remove(_) | ChatCommand::Move(_, _) => {
+            Permission::ManageQueue
+        }
         ChatCommand::Playlist(words) => match words.first().map(String::as_str) {
             Some("play") => Permission::LoadPlaylists,
             Some("save") | Some("delete") | Some("shuffle") => Permission::ManagePlaylists,
@@ -150,14 +169,21 @@ fn permission_of(command: &ChatCommand) -> Permission {
 /// Stable key of a TeamSpeak user (the unique id), so queue limits and playlists follow the
 /// person and not the nickname.
 fn actor_key(actor: &Actor) -> String {
-    actor.ts_unique_id.clone().unwrap_or_else(|| actor.name.clone())
+    actor
+        .ts_unique_id
+        .clone()
+        .unwrap_or_else(|| actor.name.clone())
 }
 
 fn describe(track: &Track) -> String {
     if track.live {
         format!("{} (live)", track.display_title())
     } else if track.duration_ms > 0 {
-        format!("{} [{}]", track.display_title(), format_duration(track.duration_ms))
+        format!(
+            "{} [{}]",
+            track.display_title(),
+            format_duration(track.duration_ms)
+        )
     } else {
         track.display_title()
     }
@@ -170,7 +196,12 @@ fn ago(at: chrono::DateTime<Utc>) -> String {
 
 fn uptime(duration: Duration) -> String {
     let seconds = duration.as_secs();
-    let (days, hours, minutes, secs) = (seconds / 86_400, seconds % 86_400 / 3_600, seconds % 3_600 / 60, seconds % 60);
+    let (days, hours, minutes, secs) = (
+        seconds / 86_400,
+        seconds % 86_400 / 3_600,
+        seconds % 3_600 / 60,
+        seconds % 60,
+    );
     match (days, hours, minutes) {
         (0, 0, 0) => format!("{secs}s"),
         (0, 0, _) => format!("{minutes}m {secs:02}s"),
@@ -194,7 +225,13 @@ pub struct CommandHandler {
 }
 
 impl CommandHandler {
-    pub fn new(player: Player, storage: Arc<Storage>, registry: Arc<RwLock<ProviderRegistry>>, cache: Arc<AudioCache>, settings: CommandSettings) -> Self {
+    pub fn new(
+        player: Player,
+        storage: Arc<Storage>,
+        registry: Arc<RwLock<ProviderRegistry>>,
+        cache: Arc<AudioCache>,
+        settings: CommandSettings,
+    ) -> Self {
         Self {
             player,
             storage,
@@ -208,17 +245,27 @@ impl CommandHandler {
     }
 
     pub fn set_settings(&self, settings: CommandSettings) {
-        *self.settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
+        *self
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
     }
 
     pub(crate) fn with_settings<T>(&self, read: impl FnOnce(&CommandSettings) -> T) -> T {
-        read(&self.settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+        read(
+            &self
+                .settings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
     }
 
     /// Run a chat line. `scope` tells apart the chats (a channel, a private message) so
     /// `!pick` refers to the search made in the same chat.
     pub async fn handle(&self, actor: &Actor, text: &str, scope: &str) -> Vec<String> {
-        let Some(command) = self.with_settings(|settings| parse(&settings.prefix, text)) else { return Vec::new() };
+        let Some(command) = self.with_settings(|settings| parse(&settings.prefix, text)) else {
+            return Vec::new();
+        };
         match self.run(actor, &command, scope).await {
             Ok(lines) => lines,
             Err(error) => vec![describe_error(&error)],
@@ -244,7 +291,9 @@ impl CommandHandler {
             }
             ChatCommand::Skip => self.skip(actor).await?,
             ChatCommand::Previous => {
-                self.player.send(crate::player::PlayerCommand::Previous).await?;
+                self.player
+                    .send(crate::player::PlayerCommand::Previous)
+                    .await?;
                 vec!["Playing the previous track.".into()]
             }
             ChatCommand::Seek(position) => {
@@ -273,7 +322,10 @@ impl CommandHandler {
             }
             ChatCommand::Remove(position) => {
                 let removed = self.player.queue_remove(*position as i64).await?;
-                vec![format!("Removed {} from the queue.", removed.track.display_title())]
+                vec![format!(
+                    "Removed {} from the queue.",
+                    removed.track.display_title()
+                )]
             }
             ChatCommand::Move(from, to) => {
                 self.player.queue_move(*from as i64, *to as i64).await?;
@@ -282,7 +334,11 @@ impl CommandHandler {
             ChatCommand::Shuffle => {
                 let enabled = !self.player.state().shuffle;
                 self.player.set_shuffle(enabled);
-                vec![if enabled { "Shuffle is on; the queue was shuffled.".into() } else { "Shuffle is off.".into() }]
+                vec![if enabled {
+                    "Shuffle is on; the queue was shuffled.".into()
+                } else {
+                    "Shuffle is off.".into()
+                }]
             }
             ChatCommand::Repeat(mode) => match mode {
                 None => vec![format!("Repeat: {}.", self.player.state().repeat.as_str())],
@@ -297,7 +353,10 @@ impl CommandHandler {
             ChatCommand::Radio(words) => self.radio(actor, words).await?,
             ChatCommand::Help(topic) => vec![self.help(actor, topic)],
             ChatCommand::Stats => vec![self.stats_line().await],
-            ChatCommand::Ping => vec![format!("Pong! Uptime: {}.", uptime(self.started_at.elapsed()))],
+            ChatCommand::Ping => vec![format!(
+                "Pong! Uptime: {}.",
+                uptime(self.started_at.elapsed())
+            )],
             ChatCommand::Settings => self.settings_lines(),
         })
     }
@@ -319,9 +378,13 @@ impl CommandHandler {
             return Ok(vec!["Nothing found for that.".into()]);
         };
         let outcome = if next {
-            self.player.queue_add_next(track, Some(actor_key(actor)), Some(actor.name.clone())).await?
+            self.player
+                .queue_add_next(track, Some(actor_key(actor)), Some(actor.name.clone()))
+                .await?
         } else {
-            self.player.queue_add(track, Some(actor_key(actor)), Some(actor.name.clone())).await?
+            self.player
+                .queue_add(track, Some(actor_key(actor)), Some(actor.name.clone()))
+                .await?
         };
         Ok(vec![Self::acknowledge(outcome)])
     }
@@ -337,9 +400,18 @@ impl CommandHandler {
             return Ok(vec!["Skipped.".into()]);
         }
         let Some(client_id) = actor.ts_client_id else {
-            return Err(Error::PermissionDenied("only TeamSpeak users can vote to skip".into()));
+            return Err(Error::PermissionDenied(
+                "only TeamSpeak users can vote to skip".into(),
+            ));
         };
-        let key = format!("{}:{}", state.track.as_ref().map(Track::key).unwrap_or_default(), state.started_at.map(|at| at.timestamp_millis()).unwrap_or(0));
+        let key = format!(
+            "{}:{}",
+            state.track.as_ref().map(Track::key).unwrap_or_default(),
+            state
+                .started_at
+                .map(|at| at.timestamp_millis())
+                .unwrap_or(0)
+        );
         let mut votes = self.votes.lock().await;
         votes.retain(|_, voters| !voters.is_empty());
         let entry = votes.entry(key).or_default();
@@ -349,15 +421,21 @@ impl CommandHandler {
         drop(votes);
         if count >= needed {
             self.player.skip().await;
-            return Ok(vec![format!("The vote to skip passed ({count} of {needed} needed); skipping.")]);
+            return Ok(vec![format!(
+                "The vote to skip passed ({count} of {needed} needed); skipping."
+            )]);
         }
-        Ok(vec![format!("Your vote to skip was counted ({count} of {needed}).")])
+        Ok(vec![format!(
+            "Your vote to skip was counted ({count} of {needed})."
+        )])
     }
 
     fn now_playing_line(&self) -> String {
         let state = self.player.state().clone();
         let position = state.position();
-        let Some(track) = state.track else { return "Nothing is playing.".to_string() };
+        let Some(track) = state.track else {
+            return "Nothing is playing.".to_string();
+        };
         let progress = if track.live {
             String::new()
         } else if track.duration_ms == 0 {
@@ -370,9 +448,18 @@ impl CommandHandler {
             cadence_core::PlaybackStatus::Buffering => " (buffering)",
             _ => "",
         };
-        let requester = if self.show_requester() { state.requested_by_name.clone() } else { None };
-        let requester = requester.map(|name| format!(" requested by {name}")).unwrap_or_default();
-        format!("Now playing: {}{progress}{status}{requester}", describe(&track))
+        let requester = if self.show_requester() {
+            state.requested_by_name.clone()
+        } else {
+            None
+        };
+        let requester = requester
+            .map(|name| format!(" requested by {name}"))
+            .unwrap_or_default();
+        format!(
+            "Now playing: {}{progress}{status}{requester}",
+            describe(&track)
+        )
     }
 
     fn queue_lines(&self) -> Vec<String> {
@@ -389,8 +476,17 @@ impl CommandHandler {
         for (index, entry) in state.queue.iter().take(LIST_LINES).enumerate() {
             let requester = (!self.show_requester() || entry.requested_by_name.is_none())
                 .then(String::new)
-                .unwrap_or_else(|| format!(" (requested by {})", entry.requested_by_name.as_deref().unwrap_or("someone")));
-            lines.push(format!("{}. {}{requester}", index + 1, describe(&entry.track)));
+                .unwrap_or_else(|| {
+                    format!(
+                        " (requested by {})",
+                        entry.requested_by_name.as_deref().unwrap_or("someone")
+                    )
+                });
+            lines.push(format!(
+                "{}. {}{requester}",
+                index + 1,
+                describe(&entry.track)
+            ));
         }
         if state.queue.len() > LIST_LINES {
             lines.push(format!("… and {} more.", state.queue.len() - LIST_LINES));
@@ -403,7 +499,11 @@ impl CommandHandler {
             Ok(history) if !history.is_empty() => {
                 let mut lines = vec!["Recently played:".into()];
                 for entry in history {
-                    lines.push(format!("• {} ({} ago)", describe(&entry.track), ago(entry.played_at)));
+                    lines.push(format!(
+                        "• {} ({} ago)",
+                        describe(&entry.track),
+                        ago(entry.played_at)
+                    ));
                 }
                 lines
             }
@@ -416,11 +516,19 @@ impl CommandHandler {
         if query.is_empty() {
             return Ok(vec!["Usage: !search <words>".into()]);
         }
-        let tracks = self.registry.read().await.search(query, SEARCH_RESULTS).await?;
+        let tracks = self
+            .registry
+            .read()
+            .await
+            .search(query, SEARCH_RESULTS)
+            .await?;
         if tracks.is_empty() {
             return Ok(vec!["Nothing found.".into()]);
         }
-        self.searches.lock().await.insert(scope.to_string(), (tracks.clone(), Instant::now()));
+        self.searches
+            .lock()
+            .await
+            .insert(scope.to_string(), (tracks.clone(), Instant::now()));
         let mut lines = vec!["Search results (!pick <number> queues one):".into()];
         for (index, track) in tracks.iter().enumerate() {
             lines.push(format!("{}. {}", index + 1, describe(track)));
@@ -432,24 +540,42 @@ impl CommandHandler {
         let track = {
             let mut searches = self.searches.lock().await;
             searches.retain(|_, (_, at)| at.elapsed() < SEARCH_MEMORY);
-            searches.get(scope).and_then(|(tracks, _)| tracks.get(number.checked_sub(1)? as usize)).cloned()
+            searches
+                .get(scope)
+                .and_then(|(tracks, _)| tracks.get(number.checked_sub(1)? as usize))
+                .cloned()
         };
         let Some(track) = track else {
             return Ok(vec!["That search result is gone. Run !search again.".into()]);
         };
-        let outcome = self.player.queue_add(track, Some(actor_key(actor)), Some(actor.name.clone())).await?;
+        let outcome = self
+            .player
+            .queue_add(track, Some(actor_key(actor)), Some(actor.name.clone()))
+            .await?;
         Ok(vec![Self::acknowledge(outcome)])
     }
 
     async fn playlist(&self, actor: &Actor, words: &[String]) -> Result<Vec<String>> {
-        let (action, argument) = words.split_first().map(|(first, rest)| (first.as_str(), rest.join(" ").trim().to_string())).unwrap_or(("", String::new()));
+        let (action, argument) = words
+            .split_first()
+            .map(|(first, rest)| (first.as_str(), rest.join(" ").trim().to_string()))
+            .unwrap_or(("", String::new()));
         match action {
             "" | "list" | "ls" => {
                 let playlists = self.storage.playlists(Some(&actor_key(actor))).await?;
                 let shared = self.storage.playlists(None).await?;
                 let mut lines = vec![format!("Playlists ({}):", playlists.len() + shared.len())];
                 for playlist in shared.iter().chain(playlists.iter()) {
-                    lines.push(format!("• {} ({} tracks){}", playlist.name, playlist.tracks.len(), if playlist.owner.is_some() { " (yours)" } else { "" }));
+                    lines.push(format!(
+                        "• {} ({} tracks){}",
+                        playlist.name,
+                        playlist.tracks.len(),
+                        if playlist.owner.is_some() {
+                            " (yours)"
+                        } else {
+                            ""
+                        }
+                    ));
                 }
                 if lines.len() == 1 {
                     lines.push("No playlists yet. Create one with !playlist save <name>.".into());
@@ -460,9 +586,14 @@ impl CommandHandler {
                 let playlist = self.find_playlist(&argument, actor).await?;
                 let count = playlist.tracks.len();
                 for track in playlist.tracks {
-                    self.player.queue_add(track, Some(actor_key(actor)), Some(actor.name.clone())).await?;
+                    self.player
+                        .queue_add(track, Some(actor_key(actor)), Some(actor.name.clone()))
+                        .await?;
                 }
-                Ok(vec![format!("Queued {count} tracks from {}.", playlist.name)])
+                Ok(vec![format!(
+                    "Queued {count} tracks from {}.",
+                    playlist.name
+                )])
             }
             "save" => {
                 let name = argument.trim();
@@ -470,7 +601,11 @@ impl CommandHandler {
                     return Ok(vec!["Usage: !playlist save <name>".into()]);
                 }
                 let state = self.player.state().clone();
-                let mut tracks: Vec<Track> = state.queue.iter().map(|entry| entry.track.clone()).collect();
+                let mut tracks: Vec<Track> = state
+                    .queue
+                    .iter()
+                    .map(|entry| entry.track.clone())
+                    .collect();
                 if tracks.is_empty() {
                     if let Some(track) = state.track {
                         tracks.push(track);
@@ -480,8 +615,15 @@ impl CommandHandler {
                     return Ok(vec!["Nothing to save: the queue is empty.".into()]);
                 }
                 let owner = actor_key(actor);
-                let id = self.storage.playlist_create(name, Some(&owner), &tracks).await?;
-                Ok(vec![format!("Saved {} tracks as {} (number {id}).", tracks.len(), name)])
+                let id = self
+                    .storage
+                    .playlist_create(name, Some(&owner), &tracks)
+                    .await?;
+                Ok(vec![format!(
+                    "Saved {} tracks as {} (number {id}).",
+                    tracks.len(),
+                    name
+                )])
             }
             "delete" => {
                 let playlist = self.find_playlist(&argument, actor).await?;
@@ -492,10 +634,14 @@ impl CommandHandler {
                 let playlist = self.find_playlist(&argument, actor).await?;
                 let mut order = playlist.tracks.clone();
                 order.shuffle(&mut rand::thread_rng());
-                self.storage.playlist_replace_tracks(playlist.id, &order).await?;
+                self.storage
+                    .playlist_replace_tracks(playlist.id, &order)
+                    .await?;
                 Ok(vec![format!("Shuffled the playlist {}.", playlist.name)])
             }
-            other => Ok(vec![format!("Unknown playlist command `{other}`. Use list, play, save, delete or shuffle.")]),
+            other => Ok(vec![format!(
+                "Unknown playlist command `{other}`. Use list, play, save, delete or shuffle."
+            )]),
         }
     }
 
@@ -508,10 +654,17 @@ impl CommandHandler {
         }
         if let Ok(id) = query.parse::<i64>() {
             let playlist = self.storage.playlist(id).await?;
-            if playlist.owner.as_deref().is_none_or(|owner| owner == actor_key(actor)) || actor.is_admin {
+            if playlist
+                .owner
+                .as_deref()
+                .is_none_or(|owner| owner == actor_key(actor))
+                || actor.is_admin
+            {
                 return Ok(playlist);
             }
-            return Err(Error::NotFound("a playlist of yours with that number".into()));
+            return Err(Error::NotFound(
+                "a playlist of yours with that number".into(),
+            ));
         }
         let candidates = self.storage.playlists(Some(&actor_key(actor))).await?;
         let shared = self.storage.playlists(None).await?;
@@ -524,16 +677,24 @@ impl CommandHandler {
     }
 
     async fn radio(&self, _actor: &Actor, words: &[String]) -> Result<Vec<String>> {
-        let (action, argument) = words.split_first().map(|(first, rest)| (first.as_str(), rest.join(" ").trim().to_string())).unwrap_or(("", String::new()));
+        let (action, argument) = words
+            .split_first()
+            .map(|(first, rest)| (first.as_str(), rest.join(" ").trim().to_string()))
+            .unwrap_or(("", String::new()));
         match action {
             "" | "list" | "ls" => {
                 let stations = self.storage.radio_stations().await?;
                 if stations.is_empty() {
-                    return Ok(vec!["No radio stations saved. Add one with !radio add <name> <url>.".into()]);
+                    return Ok(vec![
+                        "No radio stations saved. Add one with !radio add <name> <url>.".into(),
+                    ]);
                 }
                 let mut lines = vec![format!("Radio stations ({}):", stations.len())];
                 for station in stations {
-                    lines.push(format!("• {} [{}] {}", station.name, station.id, station.genre));
+                    lines.push(format!(
+                        "• {} [{}] {}",
+                        station.name, station.id, station.genre
+                    ));
                 }
                 Ok(lines)
             }
@@ -542,7 +703,9 @@ impl CommandHandler {
                 let query = argument.trim().to_string();
                 let station = stations
                     .iter()
-                    .find(|station| station.id == query || station.name.eq_ignore_ascii_case(&query))
+                    .find(|station| {
+                        station.id == query || station.name.eq_ignore_ascii_case(&query)
+                    })
                     .cloned()
                     .ok_or_else(|| Error::NotFound(format!("a radio station named `{query}`")))?;
                 self.player.radio_start(station.id.clone()).await?;
@@ -554,9 +717,13 @@ impl CommandHandler {
             }
             "add" => {
                 let argument = argument.trim();
-                let (name, url) = argument.split_once(char::is_whitespace).ok_or_else(|| Error::InvalidInput("usage: !radio add <name> <url>".into()))?;
+                let (name, url) = argument
+                    .split_once(char::is_whitespace)
+                    .ok_or_else(|| Error::InvalidInput("usage: !radio add <name> <url>".into()))?;
                 let url = url.trim().to_string();
-                if name.trim().is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
+                if name.trim().is_empty()
+                    || !(url.starts_with("http://") || url.starts_with("https://"))
+                {
                     return Err(Error::InvalidInput("usage: !radio add <name> <url> — a station needs a name and an http(s) stream URL".into()));
                 }
                 let station = RadioStation {
@@ -568,7 +735,10 @@ impl CommandHandler {
                     added_at: Some(Utc::now()),
                 };
                 self.storage.radio_save(&station).await?;
-                Ok(vec![format!("Saved the radio station {} ({}).", station.name, station.id)])
+                Ok(vec![format!(
+                    "Saved the radio station {} ({}).",
+                    station.name, station.id
+                )])
             }
             "remove" | "delete" => {
                 let stations = self.storage.radio_stations().await?;
@@ -581,33 +751,91 @@ impl CommandHandler {
                 self.storage.radio_delete(&station.id).await?;
                 Ok(vec![format!("Removed the radio station {name}.")])
             }
-            other => Ok(vec![format!("Unknown radio command `{other}`. Use list, play, stop, add or remove.")]),
+            other => Ok(vec![format!(
+                "Unknown radio command `{other}`. Use list, play, stop, add or remove."
+            )]),
         }
     }
 
     fn help(&self, actor: &Actor, topic: &str) -> String {
         let commands: [(&str, Permission, &str); 23] = [
-            ("play <link or words>", Permission::RequestMusic, "play a track, or queue it when something already plays"),
-            ("search <words>", Permission::RequestMusic, "search YouTube and SoundCloud"),
-            ("pick <number>", Permission::RequestMusic, "queue a search result"),
+            (
+                "play <link or words>",
+                Permission::RequestMusic,
+                "play a track, or queue it when something already plays",
+            ),
+            (
+                "search <words>",
+                Permission::RequestMusic,
+                "search YouTube and SoundCloud",
+            ),
+            (
+                "pick <number>",
+                Permission::RequestMusic,
+                "queue a search result",
+            ),
             ("queue", Permission::ViewQueue, "show the queue"),
-            ("nowplaying", Permission::ViewQueue, "show the current track"),
+            (
+                "nowplaying",
+                Permission::ViewQueue,
+                "show the current track",
+            ),
             ("history", Permission::ViewQueue, "recently played tracks"),
             ("pause", Permission::ControlPlayback, "pause"),
             ("resume", Permission::ControlPlayback, "resume"),
-            ("stop", Permission::ControlPlayback, "stop the current track"),
+            (
+                "stop",
+                Permission::ControlPlayback,
+                "stop the current track",
+            ),
             ("skip", Permission::VoteSkip, "skip, or vote to skip"),
-            ("previous", Permission::PreviousTrack, "play the previous track"),
-            ("seek <1:30>", Permission::ControlPlayback, "seek inside the track"),
-            ("volume [0-150 | +10 | -10]", Permission::ControlPlayback, "show or change the volume"),
-            ("playnext <link or words>", Permission::PlayNext, "queue a track to play next"),
+            (
+                "previous",
+                Permission::PreviousTrack,
+                "play the previous track",
+            ),
+            (
+                "seek <1:30>",
+                Permission::ControlPlayback,
+                "seek inside the track",
+            ),
+            (
+                "volume [0-150 | +10 | -10]",
+                Permission::ControlPlayback,
+                "show or change the volume",
+            ),
+            (
+                "playnext <link or words>",
+                Permission::PlayNext,
+                "queue a track to play next",
+            ),
             ("clear", Permission::ManageQueue, "empty the queue"),
-            ("remove <number>", Permission::ManageQueue, "remove a queue entry"),
-            ("move <from> <to>", Permission::ManageQueue, "move a queue entry"),
+            (
+                "remove <number>",
+                Permission::ManageQueue,
+                "remove a queue entry",
+            ),
+            (
+                "move <from> <to>",
+                Permission::ManageQueue,
+                "move a queue entry",
+            ),
             ("shuffle", Permission::ControlQueueMode, "toggle shuffle"),
-            ("repeat [off|track|queue]", Permission::ControlQueueMode, "show or set the repeat mode"),
-            ("playlist [list|play|save|delete|shuffle]", Permission::ViewQueue, "playlists"),
-            ("radio [list|play|stop|add|remove]", Permission::ViewQueue, "radio stations"),
+            (
+                "repeat [off|track|queue]",
+                Permission::ControlQueueMode,
+                "show or set the repeat mode",
+            ),
+            (
+                "playlist [list|play|save|delete|shuffle]",
+                Permission::ViewQueue,
+                "playlists",
+            ),
+            (
+                "radio [list|play|stop|add|remove]",
+                Permission::ViewQueue,
+                "radio stations",
+            ),
             ("stats", Permission::ViewQueue, "bot statistics"),
             ("ping", Permission::ViewQueue, "check that the bot answers"),
         ];
@@ -632,10 +860,22 @@ impl CommandHandler {
 
     async fn stats_line(&self) -> String {
         let state = self.player.state().clone();
-        let played = self.storage.history(1000).await.map(|history| history.len()).unwrap_or(0);
-        let stations = self.storage.radio_stations().await.map(|stations| stations.len()).unwrap_or(0);
+        let played = self
+            .storage
+            .history(1000)
+            .await
+            .map(|history| history.len())
+            .unwrap_or(0);
+        let stations = self
+            .storage
+            .radio_stations()
+            .await
+            .map(|stations| stations.len())
+            .unwrap_or(0);
         let cache = match self.cache.stats() {
-            Ok(stats) if stats.enabled => format!("{} entries, {} MiB", stats.entries, stats.bytes / 1_048_576),
+            Ok(stats) if stats.enabled => {
+                format!("{} entries, {} MiB", stats.entries, stats.bytes / 1_048_576)
+            }
             _ => "disabled".to_string(),
         };
         format!(
@@ -648,7 +888,12 @@ impl CommandHandler {
     fn settings_lines(&self) -> Vec<String> {
         let state = self.player.state().clone();
         vec![
-            format!("Volume: {}. Repeat: {}. Shuffle: {}.", state.volume, state.repeat.as_str(), if state.shuffle { "on" } else { "off" }),
+            format!(
+                "Volume: {}. Repeat: {}. Shuffle: {}.",
+                state.volume,
+                state.repeat.as_str(),
+                if state.shuffle { "on" } else { "off" }
+            ),
             "Settings are changed on the web dashboard.".to_string(),
         ]
     }
@@ -670,10 +915,20 @@ fn describe_error(error: &Error) -> String {
 fn new_station_id(name: &str) -> String {
     let slug: String = name
         .chars()
-        .map(|ch| if ch.is_ascii_alphanumeric() { ch.to_ascii_lowercase() } else { '-' })
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect();
     let slug = slug.trim_matches('-').to_string();
-    let slug = if slug.is_empty() { "station".to_string() } else { slug.chars().take(24).collect() };
+    let slug = if slug.is_empty() {
+        "station".to_string()
+    } else {
+        slug.chars().take(24).collect()
+    };
     format!("{slug}-{:04x}", rand::thread_rng().gen::<u16>())
 }
 
@@ -684,24 +939,67 @@ mod tests {
     #[test]
     fn commands_parse_with_their_arguments() {
         let parse = |text| super::parse("!", text);
-        assert_eq!(parse("!play https://example.com/a.mp3"), Some(ChatCommand::Play("https://example.com/a.mp3".into())));
-        assert_eq!(parse("  !PLAY   never gonna give you up "), Some(ChatCommand::Play("never gonna give you up".into())));
+        assert_eq!(
+            parse("!play https://example.com/a.mp3"),
+            Some(ChatCommand::Play("https://example.com/a.mp3".into()))
+        );
+        assert_eq!(
+            parse("  !PLAY   never gonna give you up "),
+            Some(ChatCommand::Play("never gonna give you up".into()))
+        );
         assert_eq!(parse("!skip"), Some(ChatCommand::Skip));
         assert_eq!(parse("!seek 1:30"), Some(ChatCommand::Seek(90_000)));
-        assert_eq!(parse("!seek soon"), None, "an invalid position is not a command");
+        assert_eq!(
+            parse("!seek soon"),
+            None,
+            "an invalid position is not a command"
+        );
         assert_eq!(parse("!volume"), Some(ChatCommand::Volume(None)));
-        assert_eq!(parse("!vol +10"), Some(ChatCommand::Volume(Some(VolumeChange::By(10)))));
-        assert_eq!(parse("!volume -5"), Some(ChatCommand::Volume(Some(VolumeChange::By(-5)))));
-        assert_eq!(parse("!v 80"), Some(ChatCommand::Volume(Some(VolumeChange::Set(80)))));
+        assert_eq!(
+            parse("!vol +10"),
+            Some(ChatCommand::Volume(Some(VolumeChange::By(10))))
+        );
+        assert_eq!(
+            parse("!volume -5"),
+            Some(ChatCommand::Volume(Some(VolumeChange::By(-5))))
+        );
+        assert_eq!(
+            parse("!v 80"),
+            Some(ChatCommand::Volume(Some(VolumeChange::Set(80))))
+        );
         assert_eq!(parse("!move 3 1"), Some(ChatCommand::Move(3, 1)));
-        assert_eq!(parse("!repeat queue"), Some(ChatCommand::Repeat(Some(RepeatMode::Queue))));
+        assert_eq!(
+            parse("!repeat queue"),
+            Some(ChatCommand::Repeat(Some(RepeatMode::Queue)))
+        );
         assert_eq!(parse("!repeat"), Some(ChatCommand::Repeat(None)));
-        assert_eq!(parse("!playlist save Road trip"), Some(ChatCommand::Playlist(vec!["save".into(), "Road".into(), "trip".into()])));
-        assert_eq!(parse("!radio add Jazz http://stream.example.com/jazz"), Some(ChatCommand::Radio(vec!["add".into(), "Jazz".into(), "http://stream.example.com/jazz".into()])));
-        assert_eq!(parse("!radio add Jazz"), Some(ChatCommand::Radio(vec!["add".into(), "Jazz".into()])));
+        assert_eq!(
+            parse("!playlist save Road trip"),
+            Some(ChatCommand::Playlist(vec![
+                "save".into(),
+                "Road".into(),
+                "trip".into()
+            ]))
+        );
+        assert_eq!(
+            parse("!radio add Jazz http://stream.example.com/jazz"),
+            Some(ChatCommand::Radio(vec![
+                "add".into(),
+                "Jazz".into(),
+                "http://stream.example.com/jazz".into()
+            ]))
+        );
+        assert_eq!(
+            parse("!radio add Jazz"),
+            Some(ChatCommand::Radio(vec!["add".into(), "Jazz".into()]))
+        );
         assert_eq!(parse("hello"), None);
         assert_eq!(parse("!unknown"), None);
-        assert_eq!(super::parse("/", "!play x"), None, "another prefix ignores the line");
+        assert_eq!(
+            super::parse("/", "!play x"),
+            None,
+            "another prefix ignores the line"
+        );
     }
 
     #[test]

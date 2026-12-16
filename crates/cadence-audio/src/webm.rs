@@ -113,8 +113,12 @@ fn children(data: &[u8]) -> Vec<(u32, &[u8])> {
     let mut out = Vec::new();
     let mut pos = 0;
     while pos < data.len() {
-        let Some((id, id_len)) = read_id(data, pos) else { break };
-        let Some((size, size_len)) = read_size(data, pos + id_len) else { break };
+        let Some((id, id_len)) = read_id(data, pos) else {
+            break;
+        };
+        let Some((size, size_len)) = read_size(data, pos + id_len) else {
+            break;
+        };
         let body_start = pos + id_len + size_len;
         let body_end = match size {
             Some(size) => (body_start + size as usize).min(data.len()),
@@ -126,7 +130,7 @@ fn children(data: &[u8]) -> Vec<(u32, &[u8])> {
     out
 }
 
-    /// Samples (at 48 kHz) in one Opus packet, derived from its TOC byte like libopus does.
+/// Samples (at 48 kHz) in one Opus packet, derived from its TOC byte like libopus does.
 fn opus_packet_samples(data: &[u8]) -> u32 {
     let Some(&toc) = data.first() else { return 960 };
     let per_frame = if toc & 0x80 != 0 {
@@ -134,7 +138,11 @@ fn opus_packet_samples(data: &[u8]) -> u32 {
         (48_000u32 << ((toc >> 3) & 0x3)) / 400
     } else if toc & 0x60 == 0x60 {
         // Hybrid (config 12-15): 10 or 20 ms
-        if toc & 0x08 != 0 { 960 } else { 480 }
+        if toc & 0x08 != 0 {
+            960
+        } else {
+            480
+        }
     } else {
         // SILK (config 0-11): 10, 20, 40 or 60 ms
         match (toc >> 3) & 0x3 {
@@ -209,7 +217,15 @@ fn split_lacing(body: &[u8], lace: u8) -> Option<Vec<&[u8]>> {
 impl<R: Read> WebmReader<R> {
     /// Read the EBML header and the tracks of the segment. Fails when the data is not WebM.
     pub fn new(reader: R) -> Result<Self> {
-        let mut state = Self { reader, codec: None, duration_ms: None, cluster: Vec::new(), cluster_timecode: 0, packets: Default::default(), finished: false };
+        let mut state = Self {
+            reader,
+            codec: None,
+            duration_ms: None,
+            cluster: Vec::new(),
+            cluster_timecode: 0,
+            packets: Default::default(),
+            finished: false,
+        };
         state.parse_headers()?;
         Ok(state)
     }
@@ -240,14 +256,19 @@ impl<R: Read> WebmReader<R> {
         let size_len = size_first[0].leading_zeros() as usize + 1;
         let mut size_bytes = vec![size_first[0]];
         size_bytes.extend(read_exact_vec(&mut self.reader, size_len - 1)?);
-        let (size, _) = read_size(&size_bytes, 0).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "bad size vint"))?;
+        let (size, _) = read_size(&size_bytes, 0)
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "bad size vint"))?;
         Ok(Some((id, size)))
     }
 
     fn parse_headers(&mut self) -> Result<()> {
         loop {
-            let (id, size) = self.next_element_header()?.ok_or_else(|| Error::Audio("WebM: unexpected end of file".into()))?;
-            let size = size.ok_or_else(|| Error::Audio("WebM: element with unknown size before the tracks".into()))?;
+            let (id, size) = self
+                .next_element_header()?
+                .ok_or_else(|| Error::Audio("WebM: unexpected end of file".into()))?;
+            let size = size.ok_or_else(|| {
+                Error::Audio("WebM: element with unknown size before the tracks".into())
+            })?;
             if id == EBML {
                 skip(&mut self.reader, size)?;
                 continue;
@@ -257,7 +278,9 @@ impl<R: Read> WebmReader<R> {
             }
             // Children of the segment are parsed until the first cluster.
             loop {
-                let (id, size) = self.next_element_header()?.ok_or_else(|| Error::Audio("WebM: segment ended before the tracks".into()))?;
+                let (id, size) = self
+                    .next_element_header()?
+                    .ok_or_else(|| Error::Audio("WebM: segment ended before the tracks".into()))?;
                 let size = match size {
                     Some(size) => size,
                     None if id == CLUSTER => {
@@ -268,7 +291,11 @@ impl<R: Read> WebmReader<R> {
                         self.cluster_timecode = 0;
                         return Ok(());
                     }
-                    None => return Err(Error::Audio("WebM: element with unknown size before the tracks".into())),
+                    None => {
+                        return Err(Error::Audio(
+                            "WebM: element with unknown size before the tracks".into(),
+                        ))
+                    }
                 };
                 match id {
                     TRACKS => {
@@ -308,7 +335,10 @@ impl<R: Read> WebmReader<R> {
             ("A_OPUS", Some(head)) if head.len() >= 19 && &head[..8] == b"OpusHead" => {
                 let channels = head[9];
                 let pre_skip = u16::from_le_bytes([head[10], head[11]]);
-                WebmCodec::Opus { channels: channels.max(1), pre_skip }
+                WebmCodec::Opus {
+                    channels: channels.max(1),
+                    pre_skip,
+                }
             }
             (other, _) => WebmCodec::Unsupported(other.to_string()),
         });
@@ -330,8 +360,14 @@ impl<R: Read> WebmReader<R> {
                         scale_ns = value as f64;
                     }
                 }
-                (DURATION, 4) => duration = Some(f32::from_be_bytes([body[0], body[1], body[2], body[3]]) as f64),
-                (DURATION, 8) => duration = Some(f64::from_be_bytes([body[0], body[1], body[2], body[3], body[4], body[5], body[6], body[7]])),
+                (DURATION, 4) => {
+                    duration = Some(f32::from_be_bytes([body[0], body[1], body[2], body[3]]) as f64)
+                }
+                (DURATION, 8) => {
+                    duration = Some(f64::from_be_bytes([
+                        body[0], body[1], body[2], body[3], body[4], body[5], body[6], body[7],
+                    ]))
+                }
                 _ => {}
             }
         }
@@ -374,7 +410,9 @@ impl<R: Read> WebmReader<R> {
                 }
                 SIMPLE_BLOCK => self.push_block(body),
                 BLOCK_GROUP => {
-                    if let Some((_, block)) = children(body).into_iter().find(|(id, _)| *id == BLOCK) {
+                    if let Some((_, block)) =
+                        children(body).into_iter().find(|(id, _)| *id == BLOCK)
+                    {
                         self.push_block(block);
                     }
                 }
@@ -384,21 +422,29 @@ impl<R: Read> WebmReader<R> {
     }
 
     fn push_block(&mut self, block: &[u8]) {
-        let Some((_, track_len)) = read_vint(block, 0) else { return };
+        let Some((_, track_len)) = read_vint(block, 0) else {
+            return;
+        };
         if block.len() < track_len + 3 {
             return;
         }
         let relative = i16::from_be_bytes([block[track_len], block[track_len + 1]]);
         let flags = block[track_len + 2];
-        let Some(frames) = split_lacing(&block[track_len + 3..], (flags & 0x06) >> 1) else { return };
+        let Some(frames) = split_lacing(&block[track_len + 3..], (flags & 0x06) >> 1) else {
+            return;
+        };
         let mut offset_ms = 0u64;
         for frame in frames {
-            self.packets.push_back(WebmPacket { timecode_ms: (self.cluster_timecode as i64 + relative as i64 + offset_ms as i64).max(0) as u64, data: frame.to_vec() });
+            self.packets.push_back(WebmPacket {
+                timecode_ms: (self.cluster_timecode as i64 + relative as i64 + offset_ms as i64)
+                    .max(0) as u64,
+                data: frame.to_vec(),
+            });
             offset_ms += u64::from(opus_packet_samples(frame) / 48); // 48 kHz: 48 samples per millisecond
         }
     }
 
-/// Read the following element(s) until a cluster yields packets or the file ends.
+    /// Read the following element(s) until a cluster yields packets or the file ends.
     fn load_next_cluster(&mut self) -> Result<()> {
         loop {
             let Some((id, size)) = self.next_element_header()? else {
@@ -458,7 +504,14 @@ mod tests {
 
     /// Build a tiny WebM/Opus file: EBML header, Segment with Tracks (Opus) and one Cluster.
     fn build_webm(packets: &[(&[u8], i16)], unknown_cluster_size: bool) -> Vec<u8> {
-        let ebml = element(&[0x1A, 0x45, 0xDF, 0xA3], &[0x42, 0x86, 0x81, 0x01, 0x42, 0xF7, 0x81, 0x01, 0x42, 0xF2, 0x81, 0x04, 0x42, 0xF3, 0x81, 0x08, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6D, 0x42, 0x87, 0x81, 0x04, 0x42, 0x85, 0x81, 0x02]);
+        let ebml = element(
+            &[0x1A, 0x45, 0xDF, 0xA3],
+            &[
+                0x42, 0x86, 0x81, 0x01, 0x42, 0xF7, 0x81, 0x01, 0x42, 0xF2, 0x81, 0x04, 0x42, 0xF3,
+                0x81, 0x08, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6D, 0x42, 0x87, 0x81, 0x04, 0x42,
+                0x85, 0x81, 0x02,
+            ],
+        );
         let mut opus_head = b"OpusHead".to_vec();
         opus_head.extend_from_slice(&[1, 2, 0x38, 0x01, 0x80, 0xBB, 0, 0, 0, 0, 0]);
         let mut track_entry = element(&[0xD7], &[1]);
@@ -492,7 +545,13 @@ mod tests {
         for unknown in [false, true] {
             let file = build_webm(&[(&[1, 2, 3], 0), (&[4, 5], 20)], unknown);
             let mut reader = WebmReader::new(&file[..]).unwrap();
-            assert_eq!(reader.codec(), Some(&WebmCodec::Opus { channels: 2, pre_skip: 312 }));
+            assert_eq!(
+                reader.codec(),
+                Some(&WebmCodec::Opus {
+                    channels: 2,
+                    pre_skip: 312
+                })
+            );
             let first = reader.next_packet().unwrap().unwrap();
             assert_eq!((first.timecode_ms, first.data.clone()), (0, vec![1, 2, 3]));
             let second = reader.next_packet().unwrap().unwrap();
@@ -509,7 +568,10 @@ mod tests {
         body.extend_from_slice(&vec![7u8; 300]);
         body.extend_from_slice(&[8, 8, 8]);
         let frames = split_lacing(&body, 1).unwrap();
-        assert_eq!((frames.len(), frames[0].len(), frames[1].len()), (2, 300, 3));
+        assert_eq!(
+            (frames.len(), frames[0].len(), frames[1].len()),
+            (2, 300, 3)
+        );
         // Fixed-size: two frames of 4 bytes.
         let frames = split_lacing(&[3, 1, 2, 3, 4, 5, 6, 7, 8], 2).unwrap();
         assert_eq!(frames, vec![&[1, 2, 3, 4][..], &[5, 6, 7, 8][..]]);
@@ -534,7 +596,18 @@ mod tests {
         let mut block = vec![0x81, 0, 0, 0x02, 1, 255, 45]; // Xiph lacing flag, 2 frames
         block.extend_from_slice(&vec![0xF8u8; 300]);
         block.extend_from_slice(&[0xF8, 1]);
-        let mut reader = WebmReader { reader: &b""[..], codec: Some(WebmCodec::Opus { channels: 2, pre_skip: 0 }), duration_ms: None, cluster: Vec::new(), cluster_timecode: 100, packets: Default::default(), finished: false };
+        let mut reader = WebmReader {
+            reader: &b""[..],
+            codec: Some(WebmCodec::Opus {
+                channels: 2,
+                pre_skip: 0,
+            }),
+            duration_ms: None,
+            cluster: Vec::new(),
+            cluster_timecode: 100,
+            packets: Default::default(),
+            finished: false,
+        };
         reader.push_block(&block);
         let first = reader.next_packet().unwrap().unwrap();
         let second = reader.next_packet().unwrap().unwrap();

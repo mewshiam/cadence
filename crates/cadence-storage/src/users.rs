@@ -14,7 +14,6 @@ use crate::{now_rfc3339, parse_time, Storage};
 /// Session lifetime (sliding).
 pub const SESSION_TTL_DAYS: i64 = 7;
 ///argon2id hash parameters are the crate defaults (m=19 MiB, t=2, p=1).
-
 fn map_sql(e: sqlx::Error) -> Error {
     Error::Storage(e.to_string())
 }
@@ -22,7 +21,9 @@ fn map_sql(e: sqlx::Error) -> Error {
 /// Hash a password with Argon2id (random salt).
 pub fn hash_password(password: &str) -> Result<String> {
     if password.len() < 8 {
-        return Err(Error::InvalidInput("password must be at least 8 characters".into()));
+        return Err(Error::InvalidInput(
+            "password must be at least 8 characters".into(),
+        ));
     }
     let salt = SaltString::generate(&mut rand::thread_rng());
     Argon2::default()
@@ -33,8 +34,11 @@ pub fn hash_password(password: &str) -> Result<String> {
 
 /// Constant-time password verification.
 pub fn verify_password(password: &str, hash: &str) -> Result<bool> {
-    let parsed = PasswordHash::new(hash).map_err(|_| Error::Internal("stored password hash is malformed".into()))?;
-    Ok(Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+    let parsed = PasswordHash::new(hash)
+        .map_err(|_| Error::Internal("stored password hash is malformed".into()))?;
+    Ok(Argon2::default()
+        .verify_password(password.as_bytes(), &parsed)
+        .is_ok())
 }
 
 /// A live dashboard session.
@@ -94,13 +98,23 @@ impl Storage {
     // ----- roles -----------------------------------------------------------
 
     pub async fn list_roles(&self) -> Result<Vec<Role>> {
-        let rows = sqlx::query("SELECT * FROM roles ORDER BY built_in DESC, id").fetch_all(&self.pool).await.map_err(map_sql)?;
+        let rows = sqlx::query("SELECT * FROM roles ORDER BY built_in DESC, id")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sql)?;
         rows.iter().map(row_to_role).collect()
     }
 
     pub async fn get_role(&self, id: &str) -> Result<Role> {
-        let row = sqlx::query("SELECT * FROM roles WHERE id = ?1").bind(id).fetch_optional(&self.pool).await.map_err(map_sql)?;
-        row.as_ref().map(row_to_role).transpose()?.ok_or_else(|| Error::NotFound(format!("role {id}")))
+        let row = sqlx::query("SELECT * FROM roles WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_sql)?;
+        row.as_ref()
+            .map(row_to_role)
+            .transpose()?
+            .ok_or_else(|| Error::NotFound(format!("role {id}")))
     }
 
     /// Create or update a role. Built-in roles keep their id and name.
@@ -108,13 +122,23 @@ impl Storage {
         if role.id.trim().is_empty() || role.name.trim().is_empty() {
             return Err(Error::InvalidInput("role needs an id and a name".into()));
         }
-        let permissions = serde_json::to_string(&role.permissions.names()).map_err(|e| Error::Internal(e.to_string()))?;
-        let groups = serde_json::to_string(&role.ts_server_groups).map_err(|e| Error::Internal(e.to_string()))?;
-        let uids = serde_json::to_string(&role.ts_unique_ids).map_err(|e| Error::Internal(e.to_string()))?;
+        let permissions = serde_json::to_string(&role.permissions.names())
+            .map_err(|e| Error::Internal(e.to_string()))?;
+        let groups = serde_json::to_string(&role.ts_server_groups)
+            .map_err(|e| Error::Internal(e.to_string()))?;
+        let uids = serde_json::to_string(&role.ts_unique_ids)
+            .map_err(|e| Error::Internal(e.to_string()))?;
         if role.default_for_unknown {
-            sqlx::query("UPDATE roles SET default_for_unknown = 0").execute(&self.pool).await.map_err(map_sql)?;
+            sqlx::query("UPDATE roles SET default_for_unknown = 0")
+                .execute(&self.pool)
+                .await
+                .map_err(map_sql)?;
         }
-        let existing = sqlx::query("SELECT id FROM roles WHERE id = ?1").bind(&role.id).fetch_optional(&self.pool).await.map_err(map_sql)?;
+        let existing = sqlx::query("SELECT id FROM roles WHERE id = ?1")
+            .bind(&role.id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_sql)?;
         if existing.is_some() {
             sqlx::query(
                 "UPDATE roles SET name = ?2, description = ?3, permissions = ?4, ts_server_groups = ?5, ts_unique_ids = ?6, default_for_unknown = ?7 WHERE id = ?1",
@@ -153,28 +177,51 @@ impl Storage {
         if role.built_in {
             return Err(Error::Conflict("built-in roles cannot be deleted".into()));
         }
-        let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role_id = ?1").bind(id).fetch_one(&self.pool).await.map_err(map_sql)?;
+        let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role_id = ?1")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(map_sql)?;
         if users > 0 {
-            return Err(Error::Conflict(format!("{users} user(s) still use this role")));
+            return Err(Error::Conflict(format!(
+                "{users} user(s) still use this role"
+            )));
         }
-        sqlx::query("DELETE FROM roles WHERE id = ?1").bind(id).execute(&self.pool).await.map_err(map_sql)?;
+        sqlx::query("DELETE FROM roles WHERE id = ?1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sql)?;
         Ok(())
     }
 
     // ----- users -----------------------------------------------------------
 
     pub async fn count_users(&self) -> Result<i64> {
-        sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(&self.pool).await.map_err(map_sql)
+        sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(&self.pool)
+            .await
+            .map_err(map_sql)
     }
 
     pub async fn list_users(&self) -> Result<Vec<UserAccount>> {
-        let rows = sqlx::query("SELECT * FROM users ORDER BY id").fetch_all(&self.pool).await.map_err(map_sql)?;
+        let rows = sqlx::query("SELECT * FROM users ORDER BY id")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sql)?;
         rows.iter().map(row_to_user).collect()
     }
 
     pub async fn get_user(&self, id: i64) -> Result<UserAccount> {
-        let row = sqlx::query("SELECT * FROM users WHERE id = ?1").bind(id).fetch_optional(&self.pool).await.map_err(map_sql)?;
-        row.as_ref().map(row_to_user).transpose()?.ok_or_else(|| Error::NotFound(format!("user {id}")))
+        let row = sqlx::query("SELECT * FROM users WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_sql)?;
+        row.as_ref()
+            .map(row_to_user)
+            .transpose()?
+            .ok_or_else(|| Error::NotFound(format!("user {id}")))
     }
 
     pub async fn find_user_by_name(&self, username: &str) -> Result<Option<UserAccount>> {
@@ -189,8 +236,15 @@ impl Storage {
     /// Create a user; returns the new id.
     pub async fn create_user(&self, username: &str, password: &str, role_id: &str) -> Result<i64> {
         let username = username.trim();
-        if username.len() < 2 || username.len() > 32 || !username.chars().all(|c| c.is_alphanumeric() || "._-@ ".contains(c)) {
-            return Err(Error::InvalidInput("user name must be 2-32 letters, digits or . _ - @".into()));
+        if username.len() < 2
+            || username.len() > 32
+            || !username
+                .chars()
+                .all(|c| c.is_alphanumeric() || "._-@ ".contains(c))
+        {
+            return Err(Error::InvalidInput(
+                "user name must be 2-32 letters, digits or . _ - @".into(),
+            ));
         }
         self.get_role(role_id).await?;
         let hash = hash_password(password)?;
@@ -209,38 +263,69 @@ impl Storage {
         Ok(rec.last_insert_rowid())
     }
 
-    pub async fn update_user(&self, id: i64, role_id: Option<&str>, enabled: Option<bool>, password: Option<&str>) -> Result<()> {
+    pub async fn update_user(
+        &self,
+        id: i64,
+        role_id: Option<&str>,
+        enabled: Option<bool>,
+        password: Option<&str>,
+    ) -> Result<()> {
         let user = self.get_user(id).await?;
         if let Some(role) = role_id {
             self.get_role(role).await?;
-            sqlx::query("UPDATE users SET role_id = ?2 WHERE id = ?1").bind(id).bind(role).execute(&self.pool).await.map_err(map_sql)?;
+            sqlx::query("UPDATE users SET role_id = ?2 WHERE id = ?1")
+                .bind(id)
+                .bind(role)
+                .execute(&self.pool)
+                .await
+                .map_err(map_sql)?;
         }
         if let Some(enabled) = enabled {
-            if !enabled && user.role_id == ROLE_ADMIN {
-                if self.count_admins().await? <= 1 {
-                    return Err(Error::Conflict("the last administrator cannot be disabled".into()));
-                }
+            if !enabled && user.role_id == ROLE_ADMIN && self.count_admins().await? <= 1 {
+                return Err(Error::Conflict(
+                    "the last administrator cannot be disabled".into(),
+                ));
             }
-            sqlx::query("UPDATE users SET enabled = ?2 WHERE id = ?1").bind(id).bind(enabled).execute(&self.pool).await.map_err(map_sql)?;
+            sqlx::query("UPDATE users SET enabled = ?2 WHERE id = ?1")
+                .bind(id)
+                .bind(enabled)
+                .execute(&self.pool)
+                .await
+                .map_err(map_sql)?;
         }
         if let Some(password) = password {
             let hash = hash_password(password)?;
-            sqlx::query("UPDATE users SET password_hash = ?2 WHERE id = ?1").bind(id).bind(hash).execute(&self.pool).await.map_err(map_sql)?;
+            sqlx::query("UPDATE users SET password_hash = ?2 WHERE id = ?1")
+                .bind(id)
+                .bind(hash)
+                .execute(&self.pool)
+                .await
+                .map_err(map_sql)?;
             self.delete_sessions_of_user(id).await?;
         }
         Ok(())
     }
 
     async fn count_admins(&self) -> Result<i64> {
-        sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role_id = ?1 AND enabled = 1").bind(ROLE_ADMIN).fetch_one(&self.pool).await.map_err(map_sql)
+        sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role_id = ?1 AND enabled = 1")
+            .bind(ROLE_ADMIN)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(map_sql)
     }
 
     pub async fn delete_user(&self, id: i64) -> Result<()> {
         let user = self.get_user(id).await?;
         if user.role_id == ROLE_ADMIN && self.count_admins().await? <= 1 {
-            return Err(Error::Conflict("the last administrator cannot be deleted".into()));
+            return Err(Error::Conflict(
+                "the last administrator cannot be deleted".into(),
+            ));
         }
-        sqlx::query("DELETE FROM users WHERE id = ?1").bind(id).execute(&self.pool).await.map_err(map_sql)?;
+        sqlx::query("DELETE FROM users WHERE id = ?1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sql)?;
         Ok(())
     }
 
@@ -248,7 +333,10 @@ impl Storage {
 
     /// Verify credentials and create a session.
     pub async fn login(&self, username: &str, password: &str, remote: &str) -> Result<Session> {
-        let user = self.find_user_by_name(username).await?.ok_or(Error::Unauthenticated)?;
+        let user = self
+            .find_user_by_name(username)
+            .await?
+            .ok_or(Error::Unauthenticated)?;
         if !user.enabled || !verify_password(password, &user.password_hash)? {
             return Err(Error::Unauthenticated);
         }
@@ -266,7 +354,12 @@ impl Storage {
             .execute(&self.pool)
             .await
             .map_err(map_sql)?;
-        sqlx::query("UPDATE users SET last_login_at = ?2 WHERE id = ?1").bind(user.id).bind(now_rfc3339()).execute(&self.pool).await.map_err(map_sql)?;
+        sqlx::query("UPDATE users SET last_login_at = ?2 WHERE id = ?1")
+            .bind(user.id)
+            .bind(now_rfc3339())
+            .execute(&self.pool)
+            .await
+            .map_err(map_sql)?;
         let _ = self.delete_expired_sessions().await;
         Ok(Session {
             token,
@@ -290,20 +383,26 @@ impl Storage {
         let expires: String = row.try_get("expires_at").map_err(map_sql)?;
         let mut expires_at = parse_time(&expires);
         if expires_at < Utc::now() {
-            sqlx::query("DELETE FROM sessions WHERE token_hash = ?1").bind(token_hash(token)).execute(&self.pool).await.map_err(map_sql)?;
+            sqlx::query("DELETE FROM sessions WHERE token_hash = ?1")
+                .bind(token_hash(token))
+                .execute(&self.pool)
+                .await
+                .map_err(map_sql)?;
             return Ok(None);
         }
         // Slide the window once per hour to avoid a write on every request.
         let now = Utc::now();
         if expires_at - now < Duration::days(SESSION_TTL_DAYS - 1) {
             expires_at = now + Duration::days(SESSION_TTL_DAYS);
-            sqlx::query("UPDATE sessions SET expires_at = ?2, last_seen_at = ?3 WHERE token_hash = ?1")
-                .bind(token_hash(token))
-                .bind(expires_at.to_rfc3339())
-                .bind(now.to_rfc3339())
-                .execute(&self.pool)
-                .await
-                .map_err(map_sql)?;
+            sqlx::query(
+                "UPDATE sessions SET expires_at = ?2, last_seen_at = ?3 WHERE token_hash = ?1",
+            )
+            .bind(token_hash(token))
+            .bind(expires_at.to_rfc3339())
+            .bind(now.to_rfc3339())
+            .execute(&self.pool)
+            .await
+            .map_err(map_sql)?;
         }
         Ok(Some(Session {
             token: token.to_string(),
@@ -314,17 +413,29 @@ impl Storage {
     }
 
     pub async fn delete_session(&self, token: &str) -> Result<()> {
-        sqlx::query("DELETE FROM sessions WHERE token_hash = ?1").bind(token_hash(token)).execute(&self.pool).await.map_err(map_sql)?;
+        sqlx::query("DELETE FROM sessions WHERE token_hash = ?1")
+            .bind(token_hash(token))
+            .execute(&self.pool)
+            .await
+            .map_err(map_sql)?;
         Ok(())
     }
 
     pub async fn delete_sessions_of_user(&self, user_id: i64) -> Result<()> {
-        sqlx::query("DELETE FROM sessions WHERE user_id = ?1").bind(user_id).execute(&self.pool).await.map_err(map_sql)?;
+        sqlx::query("DELETE FROM sessions WHERE user_id = ?1")
+            .bind(user_id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sql)?;
         Ok(())
     }
 
     pub async fn delete_expired_sessions(&self) -> Result<u64> {
-        let res = sqlx::query("DELETE FROM sessions WHERE expires_at < ?1").bind(now_rfc3339()).execute(&self.pool).await.map_err(map_sql)?;
+        let res = sqlx::query("DELETE FROM sessions WHERE expires_at < ?1")
+            .bind(now_rfc3339())
+            .execute(&self.pool)
+            .await
+            .map_err(map_sql)?;
         Ok(res.rows_affected())
     }
 
@@ -351,13 +462,26 @@ mod tests {
     #[tokio::test]
     async fn users_roles_and_sessions() {
         let storage = Storage::open_in_memory().await.unwrap();
-        let id = storage.create_user("admin", "correct horse battery", ROLE_ADMIN).await.unwrap();
-        assert!(storage.create_user("admin", "another-pass-123", ROLE_ADMIN).await.is_err());
-        let session = storage.login("ADMIN", "correct horse battery", "127.0.0.1").await.unwrap();
+        let id = storage
+            .create_user("admin", "correct horse battery", ROLE_ADMIN)
+            .await
+            .unwrap();
+        assert!(storage
+            .create_user("admin", "another-pass-123", ROLE_ADMIN)
+            .await
+            .is_err());
+        let session = storage
+            .login("ADMIN", "correct horse battery", "127.0.0.1")
+            .await
+            .unwrap();
         assert_eq!(session.user.id, id);
         assert!(storage.login("admin", "nope", "127.0.0.1").await.is_err());
 
-        let loaded = storage.session_for_token(&session.token).await.unwrap().unwrap();
+        let loaded = storage
+            .session_for_token(&session.token)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(loaded.csrf_token, session.csrf_token);
         let actor = storage.actor_for_session(&loaded).await.unwrap();
         assert!(actor.is_admin);
@@ -365,11 +489,21 @@ mod tests {
 
         // last administrator protection
         assert!(storage.delete_user(id).await.is_err());
-        assert!(storage.update_user(id, None, Some(false), None).await.is_err());
+        assert!(storage
+            .update_user(id, None, Some(false), None)
+            .await
+            .is_err());
 
         // password change invalidates sessions
-        storage.update_user(id, None, None, Some("new password 42")).await.unwrap();
-        assert!(storage.session_for_token(&session.token).await.unwrap().is_none());
+        storage
+            .update_user(id, None, None, Some("new password 42"))
+            .await
+            .unwrap();
+        assert!(storage
+            .session_for_token(&session.token)
+            .await
+            .unwrap()
+            .is_none());
 
         // custom role lifecycle
         let role = Role {
@@ -383,8 +517,14 @@ mod tests {
             default_for_unknown: false,
         };
         storage.save_role(&role).await.unwrap();
-        assert_eq!(storage.get_role("vip").await.unwrap().ts_server_groups, vec![5]);
-        let vip = storage.create_user("vip", "password-123", "vip").await.unwrap();
+        assert_eq!(
+            storage.get_role("vip").await.unwrap().ts_server_groups,
+            vec![5]
+        );
+        let vip = storage
+            .create_user("vip", "password-123", "vip")
+            .await
+            .unwrap();
         assert!(storage.delete_role("vip").await.is_err());
         storage.delete_user(vip).await.unwrap();
         storage.delete_role("vip").await.unwrap();

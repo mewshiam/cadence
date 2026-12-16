@@ -27,7 +27,9 @@ pub struct ProxyMonitor {
 
 impl ProxyMonitor {
     fn new(status: ProxyStatus) -> Self {
-        Self { state: Arc::new(watch::Sender::new(status)) }
+        Self {
+            state: Arc::new(watch::Sender::new(status)),
+        }
     }
 
     pub fn subscribe(&self) -> watch::Receiver<ProxyStatus> {
@@ -93,16 +95,27 @@ impl MediaHttpClient {
             }));
         if settings.enabled {
             let proxy_url = settings.proxy_url()?;
-            let proxy = reqwest::Proxy::all(&proxy_url).map_err(|e| Error::Proxy(format!("invalid proxy configuration `{}`: {e}", redact(&proxy_url))))?;
+            let proxy = reqwest::Proxy::all(&proxy_url).map_err(|e| {
+                Error::Proxy(format!(
+                    "invalid proxy configuration `{}`: {e}",
+                    redact(&proxy_url)
+                ))
+            })?;
             builder = builder.proxy(proxy);
         }
-        let http = builder.build().map_err(|e| Error::Proxy(format!("cannot create the media HTTP client: {e}")))?;
+        let http = builder
+            .build()
+            .map_err(|e| Error::Proxy(format!("cannot create the media HTTP client: {e}")))?;
         let status = ProxyStatus {
             enabled: settings.enabled,
             endpoint: settings.endpoint.clone(),
             protocol: settings.protocol.as_str().to_string(),
             ok: !settings.enabled,
-            message: if settings.enabled { "not checked yet".into() } else { "proxy disabled in settings: media connects directly".into() },
+            message: if settings.enabled {
+                "not checked yet".into()
+            } else {
+                "proxy disabled in settings: media connects directly".into()
+            },
             latency_ms: None,
             last_checked: None,
             consecutive_failures: 0,
@@ -110,7 +123,14 @@ impl MediaHttpClient {
         if !settings.enabled {
             tracing::warn!(target: "cadence::proxy", "proxy disabled: media requests will connect directly (explicit setting)");
         }
-        Ok(Self { http, settings: settings.clone(), monitor: ProxyMonitor::new(status), max_attempts: 3, probe_url: Url::parse(PROBE_URL).expect("constant URL"), ssrf_check: true })
+        Ok(Self {
+            http,
+            settings: settings.clone(),
+            monitor: ProxyMonitor::new(status),
+            max_attempts: 3,
+            probe_url: Url::parse(PROBE_URL).expect("constant URL"),
+            ssrf_check: true,
+        })
     }
 
     /// Client for the proxy section of the runtime settings.
@@ -150,7 +170,16 @@ impl MediaHttpClient {
         if !self.settings.enabled {
             return "direct (proxy disabled)".into();
         }
-        format!("{} {}{}", self.settings.protocol.as_str().to_uppercase(), self.settings.endpoint, if self.settings.remote_dns { ", remote DNS" } else { "" })
+        format!(
+            "{} {}{}",
+            self.settings.protocol.as_str().to_uppercase(),
+            self.settings.endpoint,
+            if self.settings.remote_dns {
+                ", remote DNS"
+            } else {
+                ""
+            }
+        )
     }
 
     /// `GET` a checked URL, following the retry policy.
@@ -158,16 +187,36 @@ impl MediaHttpClient {
         self.request(reqwest::Method::GET, url, &[]).await
     }
 
-    pub async fn get_with_headers(&self, url: &Url, headers: &[(&str, &str)]) -> Result<reqwest::Response> {
+    pub async fn get_with_headers(
+        &self,
+        url: &Url,
+        headers: &[(&str, &str)],
+    ) -> Result<reqwest::Response> {
         self.request(reqwest::Method::GET, url, headers).await
     }
 
-    pub async fn post_json(&self, url: &Url, body: &serde_json::Value, headers: &[(&str, &str)]) -> Result<reqwest::Response> {
-        self.request_full(url, |request| request.post(url.clone()).json(body), headers).await
+    pub async fn post_json(
+        &self,
+        url: &Url,
+        body: &serde_json::Value,
+        headers: &[(&str, &str)],
+    ) -> Result<reqwest::Response> {
+        self.request_full(url, |request| request.post(url.clone()).json(body), headers)
+            .await
     }
 
-    pub async fn request(&self, method: reqwest::Method, url: &Url, headers: &[(&str, &str)]) -> Result<reqwest::Response> {
-        self.request_full(url, |request| request.request(method.clone(), url.clone()), headers).await
+    pub async fn request(
+        &self,
+        method: reqwest::Method,
+        url: &Url,
+        headers: &[(&str, &str)],
+    ) -> Result<reqwest::Response> {
+        self.request_full(
+            url,
+            |request| request.request(method.clone(), url.clone()),
+            headers,
+        )
+        .await
     }
 
     /// Send a request, retrying transient failures with the configured interval.
@@ -191,12 +240,22 @@ impl MediaHttpClient {
                 Ok(response) => {
                     let status = response.status();
                     if status == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
-                        let message = format!("the proxy at {} requires authentication that was not accepted", self.settings.endpoint);
+                        let message = format!(
+                            "the proxy at {} requires authentication that was not accepted",
+                            self.settings.endpoint
+                        );
                         self.monitor.record_failure(message.clone());
                         return Err(Error::Proxy(message));
                     }
-                    if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS || status == reqwest::StatusCode::REQUEST_TIMEOUT {
-                        last_error = Some(Error::Network(format!("{} responded {}", redact(&url.to_string()), status)));
+                    if status.is_server_error()
+                        || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+                        || status == reqwest::StatusCode::REQUEST_TIMEOUT
+                    {
+                        last_error = Some(Error::Network(format!(
+                            "{} responded {}",
+                            redact(url.as_ref()),
+                            status
+                        )));
                         if attempt < self.max_attempts {
                             tokio::time::sleep(self.retry_delay()).await;
                             continue;
@@ -204,7 +263,8 @@ impl MediaHttpClient {
                         return Err(last_error.unwrap());
                     }
                     if self.settings.enabled {
-                        self.monitor.record_success(Some(started.elapsed().as_millis()));
+                        self.monitor
+                            .record_success(Some(started.elapsed().as_millis()));
                     }
                     return Ok(response);
                 }
@@ -228,9 +288,16 @@ impl MediaHttpClient {
 
     /// Turn a reqwest error into a clear proxy or network error and update the shared status.
     fn classify(&self, e: &reqwest::Error, url: &Url) -> Error {
-        let detail = e.source().map(|s| s.to_string()).unwrap_or_else(|| e.to_string());
+        let detail = e
+            .source()
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| e.to_string());
         if e.is_timeout() {
-            let message = format!("request through the proxy timed out after {} s ({}): {detail}", 30, redact(&url.to_string()));
+            let message = format!(
+                "request through the proxy timed out after {} s ({}): {detail}",
+                30,
+                redact(url.as_ref())
+            );
             self.monitor.record_failure(message.clone());
             return Error::Proxy(message);
         }
@@ -243,7 +310,10 @@ impl MediaHttpClient {
             self.monitor.record_failure(message.clone());
             return Error::Proxy(message);
         }
-        Error::Network(format!("request to {} failed: {detail}", redact(&url.to_string())))
+        Error::Network(format!(
+            "request to {} failed: {detail}",
+            redact(url.as_ref())
+        ))
     }
 
     /// Start a long download (a whole audio file) through the proxy route.
@@ -252,7 +322,11 @@ impl MediaHttpClient {
     /// several minutes are expected; a connection that stops delivering data is cut by the
     /// client's read timeout instead. There are no automatic retries: a partly consumed body
     /// cannot be replayed, so the caller restarts the whole download.
-    pub async fn open_stream(&self, url: &Url, headers: &[(&str, &str)]) -> Result<reqwest::Response> {
+    pub async fn open_stream(
+        &self,
+        url: &Url,
+        headers: &[(&str, &str)],
+    ) -> Result<reqwest::Response> {
         if self.ssrf_check {
             crate::ssrf::check_url(url, self.settings.enabled && self.settings.remote_dns).await?;
         }
@@ -264,15 +338,23 @@ impl MediaHttpClient {
         let response = builder.send().await.map_err(|e| self.classify(&e, url))?;
         let status = response.status();
         if status == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
-            let message = format!("the proxy at {} requires authentication that was not accepted", self.settings.endpoint);
+            let message = format!(
+                "the proxy at {} requires authentication that was not accepted",
+                self.settings.endpoint
+            );
             self.monitor.record_failure(message.clone());
             return Err(Error::Proxy(message));
         }
         if !status.is_success() {
-            return Err(Error::Network(format!("{} responded {}", redact(&url.to_string()), status)));
+            return Err(Error::Network(format!(
+                "{} responded {}",
+                redact(url.as_ref()),
+                status
+            )));
         }
         if self.settings.enabled {
-            self.monitor.record_success(Some(started.elapsed().as_millis()));
+            self.monitor
+                .record_success(Some(started.elapsed().as_millis()));
         }
         Ok(response)
     }
@@ -282,7 +364,11 @@ impl MediaHttpClient {
         let response = self.get_with_headers(url, headers).await?;
         let status = response.status();
         if !status.is_success() {
-            return Err(Error::Network(format!("{} responded {}", redact(&url.to_string()), status)));
+            return Err(Error::Network(format!(
+                "{} responded {}",
+                redact(url.as_ref()),
+                status
+            )));
         }
         let limit = 32 * 1024 * 1024;
         if let Some(length) = response.content_length() {
@@ -313,7 +399,13 @@ impl MediaHttpClient {
             return status;
         }
         let started = Instant::now();
-        match self.http.get(self.probe_url.clone()).timeout(Duration::from_secs(15)).send().await {
+        match self
+            .http
+            .get(self.probe_url.clone())
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+        {
             Ok(response) if response.status().is_success() => {
                 let latency = started.elapsed().as_millis();
                 self.monitor.record_success(Some(latency));
@@ -322,7 +414,10 @@ impl MediaHttpClient {
                 status
             }
             Ok(response) => {
-                let message = format!("proxy answered with HTTP {} for the probe request", response.status());
+                let message = format!(
+                    "proxy answered with HTTP {} for the probe request",
+                    response.status()
+                );
                 self.monitor.record_failure(message.clone());
                 self.monitor.get()
             }

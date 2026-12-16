@@ -35,13 +35,21 @@ impl VoiceSender {
     /// One voice packet carrying an encoded Opus frame.
     pub fn frame(&mut self, opus: &[u8]) -> OutPacket {
         let id = self.next_id();
-        OutAudio::new(&AudioData::C2S { id, codec: CodecType::OpusMusic, data: opus })
+        OutAudio::new(&AudioData::C2S {
+            id,
+            codec: CodecType::OpusMusic,
+            data: opus,
+        })
     }
 
     /// The empty packet that tells the server the transmission is over.
     pub fn end(&mut self) -> OutPacket {
         let id = self.next_id();
-        OutAudio::new(&AudioData::C2S { id, codec: CodecType::OpusMusic, data: &[] })
+        OutAudio::new(&AudioData::C2S {
+            id,
+            codec: CodecType::OpusMusic,
+            data: &[],
+        })
     }
 }
 
@@ -64,9 +72,15 @@ mod tests {
         let packet = sender.frame(&[1, 2, 3, 4]);
         let content = packet.content();
         assert_eq!(&content[..2], &0u16.to_be_bytes());
-        assert_eq!(content[2], num_traits::ToPrimitive::to_u8(&CodecType::OpusMusic).unwrap());
+        assert_eq!(
+            content[2],
+            num_traits::ToPrimitive::to_u8(&CodecType::OpusMusic).unwrap()
+        );
         assert_eq!(&content[3..], &[1, 2, 3, 4]);
-        assert_eq!(packet.header().packet_type(), tsproto_packets::packets::PacketType::Voice);
+        assert_eq!(
+            packet.header().packet_type(),
+            tsproto_packets::packets::PacketType::Voice
+        );
         assert_eq!(sender.packet_id(), 1);
 
         let end = sender.end();
@@ -76,7 +90,9 @@ mod tests {
 
     #[test]
     fn packet_ids_wrap_after_65_535() {
-        let mut sender = VoiceSender { packet_id: u16::MAX };
+        let mut sender = VoiceSender {
+            packet_id: u16::MAX,
+        };
         assert_eq!(sender.frame(&[]).content()[..2], u16::MAX.to_be_bytes());
         assert_eq!(sender.frame(&[]).content()[..2], 0u16.to_be_bytes());
     }

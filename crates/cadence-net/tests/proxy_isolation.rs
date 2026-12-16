@@ -17,7 +17,10 @@ use url::Url;
 async fn origin() -> SocketAddr {
     let app = Router::new()
         .route("/song", get(|| async { "origin-body" }))
-        .route("/generate_204", get(|| async { axum::http::StatusCode::NO_CONTENT }));
+        .route(
+            "/generate_204",
+            get(|| async { axum::http::StatusCode::NO_CONTENT }),
+        );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -40,16 +43,23 @@ fn settings(protocol: ProxyProtocol, port: u16) -> ProxySettings {
 /// Minimal HTTP proxy: answers plain `GET http://host/path` requests itself.
 async fn http_proxy(port_collector: tokio::sync::oneshot::Sender<u16>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    port_collector.send(listener.local_addr().unwrap().port()).unwrap();
+    port_collector
+        .send(listener.local_addr().unwrap().port())
+        .unwrap();
     loop {
-        let Ok((mut socket, _)) = listener.accept().await else { break };
+        let Ok((mut socket, _)) = listener.accept().await else {
+            break;
+        };
         tokio::spawn(async move {
             let mut buf = vec![0u8; 4096];
             let n = socket.read(&mut buf).await.unwrap_or(0);
             let request = String::from_utf8_lossy(&buf[..n]).to_string();
             let first_line = request.lines().next().unwrap_or("").to_string();
             let body = format!("proxy-saw:{first_line}");
-            let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
             socket.write_all(response.as_bytes()).await.ok();
             socket.shutdown().await.ok();
         });
@@ -59,10 +69,13 @@ async fn http_proxy(port_collector: tokio::sync::oneshot::Sender<u16>) {
 /// Minimal SOCKS5 proxy that accepts any host and relays to a fixed local address.
 async fn socks5_proxy(target: SocketAddr, port_collector: tokio::sync::oneshot::Sender<u16>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    port_collector.send(listener.local_addr().unwrap().port()).unwrap();
+    port_collector
+        .send(listener.local_addr().unwrap().port())
+        .unwrap();
     loop {
-        let Ok((mut client, _)) = listener.accept().await else { break };
-        let target = target;
+        let Ok((mut client, _)) = listener.accept().await else {
+            break;
+        };
         tokio::spawn(async move {
             let mut buf = [0u8; 2];
             if client.read_exact(&mut buf).await.is_err() || buf[0] != 5 {
@@ -108,10 +121,19 @@ async fn http_proxy_receives_the_media_request() {
     tokio::spawn(http_proxy(tx));
     let port = rx.await.unwrap();
     let client = MediaHttpClient::new(&settings(ProxyProtocol::Http, port)).unwrap();
-    assert_eq!(client.route_description(), format!("HTTP 127.0.0.1:{port}, remote DNS"));
-    let body = client.bytes(&Url::parse("http://media.example.test/song").unwrap(), &[]).await.unwrap();
+    assert_eq!(
+        client.route_description(),
+        format!("HTTP 127.0.0.1:{port}, remote DNS")
+    );
+    let body = client
+        .bytes(&Url::parse("http://media.example.test/song").unwrap(), &[])
+        .await
+        .unwrap();
     let text = String::from_utf8(body.to_vec()).unwrap();
-    assert!(text.contains("proxy-saw:GET http://media.example.test/song"), "{text}");
+    assert!(
+        text.contains("proxy-saw:GET http://media.example.test/song"),
+        "{text}"
+    );
     assert!(client.monitor().get().ok);
 }
 
@@ -123,7 +145,13 @@ async fn socks5_remote_dns_never_resolves_locally() {
     let port = rx.await.unwrap();
     let client = MediaHttpClient::new(&settings(ProxyProtocol::Socks5, port)).unwrap();
     // `media.example.test` does not exist in DNS: only remote resolution can make this work.
-    let body = client.bytes(&Url::parse("http://media.example.test/song").unwrap(), &ICY_REQUEST_HEADERS).await.unwrap();
+    let body = client
+        .bytes(
+            &Url::parse("http://media.example.test/song").unwrap(),
+            &ICY_REQUEST_HEADERS,
+        )
+        .await
+        .unwrap();
     assert_eq!(&body[..], b"origin-body");
 }
 
@@ -135,11 +163,19 @@ async fn dead_proxy_is_reported_and_never_bypassed() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let dead_port = listener.local_addr().unwrap().port();
     drop(listener);
-    let client = MediaHttpClient::new(&settings(ProxyProtocol::Socks5, dead_port)).unwrap().with_max_attempts(2);
+    let client = MediaHttpClient::new(&settings(ProxyProtocol::Socks5, dead_port))
+        .unwrap()
+        .with_max_attempts(2);
     let started = std::time::Instant::now();
-    let error = client.bytes(&Url::parse("http://media.example.test/song").unwrap(), &[]).await.unwrap_err();
+    let error = client
+        .bytes(&Url::parse("http://media.example.test/song").unwrap(), &[])
+        .await
+        .unwrap_err();
     match &error {
-        Error::Proxy(message) => assert!(message.contains(&dead_port.to_string()) && message.contains("never connects directly"), "{message}"),
+        Error::Proxy(message) => assert!(
+            message.contains(&dead_port.to_string()) && message.contains("never connects directly"),
+            "{message}"
+        ),
         other => panic!("expected a proxy error, got {other:?}"),
     }
     let status = client.monitor().get();
@@ -155,7 +191,7 @@ async fn test_proxy_reports_reachability() {
     tokio::spawn(socks5_proxy(target, tx));
     let port = rx.await.unwrap();
     let mut client = MediaHttpClient::new(&settings(ProxyProtocol::Socks5, port)).unwrap();
-    client = client.with_probe_url(Url::parse(&format!("http://probe.example.test/generate_204")).unwrap());
+    client = client.with_probe_url(Url::parse("http://probe.example.test/generate_204").unwrap());
     let status = client.test_proxy().await;
     assert!(status.ok, "{}", status.message);
     assert!(status.message.contains("reachable"));

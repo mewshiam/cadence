@@ -17,9 +17,16 @@ pub mod ssrf;
 use std::pin::Pin;
 
 pub use dash::{parse_mpd, stream as dash_stream, DashManifest, DashRepresentation};
-pub use hls::{parse_m3u8, resolve as resolve_hls, select_variant, stream as hls_stream, HlsPlaylist, HlsSegment, VariantStream};
-pub use icy::{parse_icy_headers, parse_metadata as parse_icy_metadata, IcyHeaders, IcyReader, ICY_REQUEST_HEADERS};
+pub use hls::{
+    parse_m3u8, resolve as resolve_hls, select_variant, stream as hls_stream, HlsPlaylist,
+    HlsSegment, VariantStream,
+};
+pub use icy::{
+    parse_icy_headers, parse_metadata as parse_icy_metadata, IcyHeaders, IcyReader,
+    ICY_REQUEST_HEADERS,
+};
 pub use proxy::{redact, MediaHttpClient, ProxyMonitor, PROBE_URL, USER_AGENT};
 
 /// A byte stream produced by a provider; consumed by the audio engine's demuxer.
-pub type ByteStream = Pin<Box<dyn futures::Stream<Item = cadence_core::Result<bytes::Bytes>> + Send>>;
+pub type ByteStream =
+    Pin<Box<dyn futures::Stream<Item = cadence_core::Result<bytes::Bytes>> + Send>>;

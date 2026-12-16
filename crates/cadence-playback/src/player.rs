@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use cadence_audio::StreamMediaSource;
 use cadence_cache::AudioCache;
 use cadence_core::{
-    format_duration, AudioSettings, AutomationSettings, Error, PlaybackStatus, QueueEntry, QueueSettings, RadioSettings, RadioStation, RepeatMode, Result, Track,
+    format_duration, AudioSettings, AutomationSettings, Error, PlaybackStatus, QueueEntry,
+    QueueSettings, RadioSettings, RadioStation, RepeatMode, Result, Track,
 };
 use cadence_net::hls;
 use cadence_providers::{Delivery, ProviderRegistry};
@@ -98,8 +99,17 @@ pub enum EndReason {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum PlayerEvent {
-    TrackStarted { track: Track, source: Source, requested_by_name: Option<String>, from_cache: bool },
-    TrackFinished { track: Track, played_ms: u64, reason: EndReason },
+    TrackStarted {
+        track: Track,
+        source: Source,
+        requested_by_name: Option<String>,
+        from_cache: bool,
+    },
+    TrackFinished {
+        track: Track,
+        played_ms: u64,
+        reason: EndReason,
+    },
     QueueChanged,
     RadioStarted(RadioStation),
     RadioStopped,
@@ -114,23 +124,53 @@ pub enum AddOutcome {
 }
 
 pub enum PlayerCommand {
-    QueueAdd { track: Track, requested_by: Option<String>, requested_by_name: Option<String>, reply: Option<oneshot::Sender<Result<AddOutcome>>> },
-    QueueAddNext { track: Track, requested_by: Option<String>, requested_by_name: Option<String>, reply: Option<oneshot::Sender<Result<AddOutcome>>> },
-    QueueRemove { position: i64, reply: Option<oneshot::Sender<Result<QueueEntry>>> },
-    QueueMove { from: i64, to: i64, reply: Option<oneshot::Sender<Result<()>>> },
-    QueueClear { reply: Option<oneshot::Sender<Result<()>>> },
-    QueueShuffle { reply: Option<oneshot::Sender<Result<()>>> },
+    QueueAdd {
+        track: Track,
+        requested_by: Option<String>,
+        requested_by_name: Option<String>,
+        reply: Option<oneshot::Sender<Result<AddOutcome>>>,
+    },
+    QueueAddNext {
+        track: Track,
+        requested_by: Option<String>,
+        requested_by_name: Option<String>,
+        reply: Option<oneshot::Sender<Result<AddOutcome>>>,
+    },
+    QueueRemove {
+        position: i64,
+        reply: Option<oneshot::Sender<Result<QueueEntry>>>,
+    },
+    QueueMove {
+        from: i64,
+        to: i64,
+        reply: Option<oneshot::Sender<Result<()>>>,
+    },
+    QueueClear {
+        reply: Option<oneshot::Sender<Result<()>>>,
+    },
+    QueueShuffle {
+        reply: Option<oneshot::Sender<Result<()>>>,
+    },
     Pause,
     Resume,
     TogglePause,
     Stop,
     Skip,
     Previous,
-    Seek { position_ms: u64, reply: Option<oneshot::Sender<Result<()>>> },
-    SetVolume { volume: u8, reply: Option<oneshot::Sender<Result<u8>>> },
+    Seek {
+        position_ms: u64,
+        reply: Option<oneshot::Sender<Result<()>>>,
+    },
+    SetVolume {
+        volume: u8,
+        reply: Option<oneshot::Sender<Result<u8>>>,
+    },
     SetRepeat(RepeatMode),
     SetShuffle(bool),
-    RadioStart { station_id: String, reply: Option<oneshot::Sender<Result<()>>> },
+    RadioStart {
+        station_id: String,
+        reply: Option<oneshot::Sender<Result<()>>>,
+    },
     RadioStop,
     SetListeners(u32),
     UpdateSettings(PlayerSettings),
@@ -186,7 +226,14 @@ impl Player {
             from_cache: false,
         };
         let handle = tokio::spawn(actor.run(command_rx, done_rx));
-        (Self { commands, state, events }, handle)
+        (
+            Self {
+                commands,
+                state,
+                events,
+            },
+            handle,
+        )
     }
 
     /// Events: track started/finished, errors, queue and radio changes.
@@ -204,7 +251,10 @@ impl Player {
     }
 
     pub async fn send(&self, command: PlayerCommand) -> Result<()> {
-        self.commands.send(command).await.map_err(|_| Error::Audio("the player has stopped".into()))
+        self.commands
+            .send(command)
+            .await
+            .map_err(|_| Error::Audio("the player has stopped".into()))
     }
 
     pub fn try_send(&self, command: PlayerCommand) -> bool {
@@ -212,34 +262,71 @@ impl Player {
     }
 
     /// Add a track to the queue; it starts at once when nothing plays.
-    pub async fn queue_add(&self, track: Track, requested_by: Option<String>, requested_by_name: Option<String>) -> Result<AddOutcome> {
+    pub async fn queue_add(
+        &self,
+        track: Track,
+        requested_by: Option<String>,
+        requested_by_name: Option<String>,
+    ) -> Result<AddOutcome> {
         let (tx, rx) = oneshot::channel();
-        self.send(PlayerCommand::QueueAdd { track, requested_by, requested_by_name, reply: Some(tx) }).await?;
-        rx.await.map_err(|_| Error::Audio("the player dropped the request".into()))?
+        self.send(PlayerCommand::QueueAdd {
+            track,
+            requested_by,
+            requested_by_name,
+            reply: Some(tx),
+        })
+        .await?;
+        rx.await
+            .map_err(|_| Error::Audio("the player dropped the request".into()))?
     }
 
-    pub async fn queue_add_next(&self, track: Track, requested_by: Option<String>, requested_by_name: Option<String>) -> Result<AddOutcome> {
+    pub async fn queue_add_next(
+        &self,
+        track: Track,
+        requested_by: Option<String>,
+        requested_by_name: Option<String>,
+    ) -> Result<AddOutcome> {
         let (tx, rx) = oneshot::channel();
-        self.send(PlayerCommand::QueueAddNext { track, requested_by, requested_by_name, reply: Some(tx) }).await?;
-        rx.await.map_err(|_| Error::Audio("the player dropped the request".into()))?
+        self.send(PlayerCommand::QueueAddNext {
+            track,
+            requested_by,
+            requested_by_name,
+            reply: Some(tx),
+        })
+        .await?;
+        rx.await
+            .map_err(|_| Error::Audio("the player dropped the request".into()))?
     }
 
     pub async fn queue_remove(&self, position: i64) -> Result<QueueEntry> {
         let (tx, rx) = oneshot::channel();
-        self.send(PlayerCommand::QueueRemove { position, reply: Some(tx) }).await?;
-        rx.await.map_err(|_| Error::Audio("the player dropped the request".into()))?
+        self.send(PlayerCommand::QueueRemove {
+            position,
+            reply: Some(tx),
+        })
+        .await?;
+        rx.await
+            .map_err(|_| Error::Audio("the player dropped the request".into()))?
     }
 
     pub async fn queue_move(&self, from: i64, to: i64) -> Result<()> {
         let (tx, rx) = oneshot::channel();
-        self.send(PlayerCommand::QueueMove { from, to, reply: Some(tx) }).await?;
-        rx.await.map_err(|_| Error::Audio("the player dropped the request".into()))?
+        self.send(PlayerCommand::QueueMove {
+            from,
+            to,
+            reply: Some(tx),
+        })
+        .await?;
+        rx.await
+            .map_err(|_| Error::Audio("the player dropped the request".into()))?
     }
 
     pub async fn queue_clear(&self) -> Result<()> {
         let (tx, rx) = oneshot::channel();
-        self.send(PlayerCommand::QueueClear { reply: Some(tx) }).await?;
-        rx.await.map_err(|_| Error::Audio("the player dropped the request".into()))?
+        self.send(PlayerCommand::QueueClear { reply: Some(tx) })
+            .await?;
+        rx.await
+            .map_err(|_| Error::Audio("the player dropped the request".into()))?
     }
 
     pub async fn pause(&self) {
@@ -260,14 +347,24 @@ impl Player {
 
     pub async fn seek(&self, position_ms: u64) -> Result<()> {
         let (tx, rx) = oneshot::channel();
-        self.send(PlayerCommand::Seek { position_ms, reply: Some(tx) }).await?;
-        rx.await.map_err(|_| Error::Audio("the player dropped the request".into()))?
+        self.send(PlayerCommand::Seek {
+            position_ms,
+            reply: Some(tx),
+        })
+        .await?;
+        rx.await
+            .map_err(|_| Error::Audio("the player dropped the request".into()))?
     }
 
     pub async fn set_volume(&self, volume: u8) -> Result<u8> {
         let (tx, rx) = oneshot::channel();
-        self.send(PlayerCommand::SetVolume { volume, reply: Some(tx) }).await?;
-        rx.await.map_err(|_| Error::Audio("the player dropped the request".into()))?
+        self.send(PlayerCommand::SetVolume {
+            volume,
+            reply: Some(tx),
+        })
+        .await?;
+        rx.await
+            .map_err(|_| Error::Audio("the player dropped the request".into()))?
     }
 
     pub fn set_repeat(&self, mode: RepeatMode) -> bool {
@@ -280,8 +377,13 @@ impl Player {
 
     pub async fn radio_start(&self, station_id: impl Into<String>) -> Result<()> {
         let (tx, rx) = oneshot::channel();
-        self.send(PlayerCommand::RadioStart { station_id: station_id.into(), reply: Some(tx) }).await?;
-        rx.await.map_err(|_| Error::Audio("the player dropped the request".into()))?
+        self.send(PlayerCommand::RadioStart {
+            station_id: station_id.into(),
+            reply: Some(tx),
+        })
+        .await?;
+        rx.await
+            .map_err(|_| Error::Audio("the player dropped the request".into()))?
     }
 
     pub async fn radio_stop(&self) {
@@ -343,14 +445,18 @@ impl Current {
     }
 
     fn is_paused(&self) -> bool {
-        self.session.as_ref().is_none_or(|session| *session.paused.borrow())
+        self.session
+            .as_ref()
+            .is_none_or(|session| *session.paused.borrow())
     }
 }
 
 /// What a pacer task reports back, in order: the first frame, then the end of the session.
 enum PacerEvent {
     /// The first audio frame was handed to the sink: the track is really playing.
-    Started { id: u64 },
+    Started {
+        id: u64,
+    },
     Done(SessionDone),
 }
 
@@ -402,7 +508,11 @@ struct Actor {
 }
 
 impl Actor {
-    async fn run(mut self, mut commands: mpsc::Receiver<PlayerCommand>, mut done_rx: mpsc::Receiver<PacerEvent>) {
+    async fn run(
+        mut self,
+        mut commands: mpsc::Receiver<PlayerCommand>,
+        mut done_rx: mpsc::Receiver<PacerEvent>,
+    ) {
         self.restore().await;
         let mut tick = tokio::time::interval(Duration::from_millis(500));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -444,7 +554,9 @@ impl Actor {
             track: current.map(|current| current.track.clone()),
             requested_by_name: current.and_then(|current| current.requested_by_name.clone()),
             position_ms: current.map(Current::position_ms).unwrap_or(0),
-            duration_ms: current.map(|current| current.track.duration_ms).unwrap_or(0),
+            duration_ms: current
+                .map(|current| current.track.duration_ms)
+                .unwrap_or(0),
             volume: self.volume.load(Ordering::Relaxed),
             repeat: self.repeat,
             shuffle: self.shuffle,
@@ -487,7 +599,11 @@ impl Actor {
     /// the last shutdown (paused, so the user can continue it).
     async fn restore(&mut self) {
         self.refresh_queue().await;
-        let now_playing = if self.settings.automation.restore_queue { self.storage.load_now_playing().await.ok().flatten() } else { None };
+        let now_playing = if self.settings.automation.restore_queue {
+            self.storage.load_now_playing().await.ok().flatten()
+        } else {
+            None
+        };
         if !self.settings.automation.restore_queue {
             let _ = self.queue.clear().await;
             self.refresh_queue().await;
@@ -502,7 +618,9 @@ impl Actor {
                 session: None,
                 idle_position_ms: now_playing.position_ms,
                 attempt: 0,
-                started_at: DateTime::parse_from_rfc3339(&now_playing.started_at).map(|at| at.with_timezone(&Utc)).unwrap_or_else(|_| Utc::now()),
+                started_at: DateTime::parse_from_rfc3339(&now_playing.started_at)
+                    .map(|at| at.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now()),
             });
         }
         self.publish();
@@ -534,12 +652,26 @@ impl Actor {
 
     async fn handle(&mut self, command: PlayerCommand) {
         match command {
-            PlayerCommand::QueueAdd { track, requested_by, requested_by_name, reply } => {
-                let outcome = self.add_track(track, requested_by, requested_by_name, false).await;
+            PlayerCommand::QueueAdd {
+                track,
+                requested_by,
+                requested_by_name,
+                reply,
+            } => {
+                let outcome = self
+                    .add_track(track, requested_by, requested_by_name, false)
+                    .await;
                 answer(reply, outcome);
             }
-            PlayerCommand::QueueAddNext { track, requested_by, requested_by_name, reply } => {
-                let outcome = self.add_track(track, requested_by, requested_by_name, true).await;
+            PlayerCommand::QueueAddNext {
+                track,
+                requested_by,
+                requested_by_name,
+                reply,
+            } => {
+                let outcome = self
+                    .add_track(track, requested_by, requested_by_name, true)
+                    .await;
                 answer(reply, outcome);
             }
             PlayerCommand::QueueRemove { position, reply } => {
@@ -621,7 +753,11 @@ impl Actor {
                 if self.radio.take().is_some() {
                     self.publish();
                     self.emit(PlayerEvent::RadioStopped);
-                    if self.current.as_ref().is_some_and(|current| current.source == Source::Radio) {
+                    if self
+                        .current
+                        .as_ref()
+                        .is_some_and(|current| current.source == Source::Radio)
+                    {
                         self.stop(EndReason::Stopped).await;
                     }
                     self.publish();
@@ -639,13 +775,38 @@ impl Actor {
         }
     }
 
-    async fn add_track(&mut self, track: Track, requested_by: Option<String>, requested_by_name: Option<String>, next: bool) -> Result<AddOutcome> {
-        check_add(&self.settings.queue, &self.queue_entries, &track, requested_by.as_deref(), requested_by_name.as_deref()).map_err(|error: QueueError| Error::InvalidInput(error.to_string()))?;
+    async fn add_track(
+        &mut self,
+        track: Track,
+        requested_by: Option<String>,
+        requested_by_name: Option<String>,
+        next: bool,
+    ) -> Result<AddOutcome> {
+        check_add(
+            &self.settings.queue,
+            &self.queue_entries,
+            &track,
+            requested_by.as_deref(),
+            requested_by_name.as_deref(),
+        )
+        .map_err(|error: QueueError| Error::InvalidInput(error.to_string()))?;
         let position = if next {
-            self.queue.push_next(&track, requested_by.as_deref(), requested_by_name.as_deref()).await?;
+            self.queue
+                .push_next(
+                    &track,
+                    requested_by.as_deref(),
+                    requested_by_name.as_deref(),
+                )
+                .await?;
             1
         } else {
-            self.queue.push(&track, requested_by.as_deref(), requested_by_name.as_deref()).await?
+            self.queue
+                .push(
+                    &track,
+                    requested_by.as_deref(),
+                    requested_by_name.as_deref(),
+                )
+                .await?
         };
         self.refresh_queue().await;
         self.publish();
@@ -654,11 +815,23 @@ impl Actor {
             // Nothing plays: the new track starts at once. When older entries are still
             // waiting (after a stop, a restart or a series of failures), the queue keeps its
             // order and the new track is played before them.
-            let first_is_new = self.queue_entries.first().is_some_and(|entry| entry.track.key() == track.key());
+            let first_is_new = self
+                .queue_entries
+                .first()
+                .is_some_and(|entry| entry.track.key() == track.key());
             if first_is_new {
                 self.advance().await;
             } else {
-                self.start(Start { track, start_ms: 0, requested_by, requested_by_name, source: Source::Queue, same_track: false, attempt: 0 }).await;
+                self.start(Start {
+                    track,
+                    start_ms: 0,
+                    requested_by,
+                    requested_by_name,
+                    source: Source::Queue,
+                    same_track: false,
+                    attempt: 0,
+                })
+                .await;
             }
             return Ok(AddOutcome::Started);
         }
@@ -667,7 +840,11 @@ impl Actor {
 
     /// Pause the running decoder/pacer; a restored track (no session) is already paused.
     async fn pause_session(&mut self) {
-        if let Some(session) = self.current.as_ref().and_then(|current| current.session.as_ref()) {
+        if let Some(session) = self
+            .current
+            .as_ref()
+            .and_then(|current| current.session.as_ref())
+        {
             let _ = session.paused.send(true);
             self.publish();
         }
@@ -699,7 +876,9 @@ impl Actor {
 
     /// Stop the current track and record it; `reason` tells listeners why.
     async fn stop(&mut self, reason: EndReason) {
-        let Some(mut current) = self.current.take() else { return };
+        let Some(mut current) = self.current.take() else {
+            return;
+        };
         let sent_ms = current.session.as_mut().map_or(0, Session::stop);
         self.sink.end_transmission();
         self.finish(&current, sent_ms, reason).await;
@@ -707,7 +886,9 @@ impl Actor {
     }
 
     async fn skip(&mut self) {
-        let Some(mut current) = self.current.take() else { return };
+        let Some(mut current) = self.current.take() else {
+            return;
+        };
         let sent_ms = current.session.as_mut().map_or(0, Session::stop);
         self.sink.end_transmission();
         let was_radio = current.source == Source::Radio;
@@ -730,29 +911,63 @@ impl Actor {
         match last {
             Some(entry) => {
                 self.radio = None;
-                self.start(Start { track: entry.track, start_ms: 0, requested_by: entry.requested_by, requested_by_name: None, source: Source::History, same_track: false, attempt: 0 }).await;
+                self.start(Start {
+                    track: entry.track,
+                    start_ms: 0,
+                    requested_by: entry.requested_by,
+                    requested_by_name: None,
+                    source: Source::History,
+                    same_track: false,
+                    attempt: 0,
+                })
+                .await;
             }
             None => {
                 if let Some(current) = self.current.take() {
-                    self.start(Start { track: current.track, start_ms: 0, requested_by: current.requested_by, requested_by_name: current.requested_by_name, source: current.source, same_track: true, attempt: current.attempt }).await;
+                    self.start(Start {
+                        track: current.track,
+                        start_ms: 0,
+                        requested_by: current.requested_by,
+                        requested_by_name: current.requested_by_name,
+                        source: current.source,
+                        same_track: true,
+                        attempt: current.attempt,
+                    })
+                    .await;
                 }
             }
         }
     }
 
     async fn seek(&mut self, position_ms: u64) -> Result<()> {
-        let current = self.current.as_mut().ok_or_else(|| Error::InvalidInput("nothing is playing".into()))?;
+        let current = self
+            .current
+            .as_mut()
+            .ok_or_else(|| Error::InvalidInput("nothing is playing".into()))?;
         if current.track.live {
             return Err(Error::InvalidInput("a live stream cannot seek".into()));
         }
         let duration = current.track.duration_ms;
-        let position = if duration > 0 { position_ms.min(duration.saturating_sub(1)) } else { position_ms };
+        let position = if duration > 0 {
+            position_ms.min(duration.saturating_sub(1))
+        } else {
+            position_ms
+        };
         let current = self.current.take().expect("checked above");
         if let Some(mut session) = current.session {
             session.stop();
         }
         self.sink.end_transmission();
-        self.start(Start { track: current.track, start_ms: position, requested_by: current.requested_by, requested_by_name: current.requested_by_name, source: current.source, same_track: true, attempt: 0 }).await;
+        self.start(Start {
+            track: current.track,
+            start_ms: position,
+            requested_by: current.requested_by,
+            requested_by_name: current.requested_by_name,
+            source: current.source,
+            same_track: true,
+            attempt: 0,
+        })
+        .await;
         Ok(())
     }
 
@@ -763,14 +978,23 @@ impl Actor {
         if current.source != Source::Radio && !(reason == EndReason::Failed && played_ms == 0) {
             let _ = self
                 .storage
-                .history_add(&current.track, current.requested_by.as_deref(), current.requested_by_name.as_deref(), played_ms as f64 / 1000.0)
+                .history_add(
+                    &current.track,
+                    current.requested_by.as_deref(),
+                    current.requested_by_name.as_deref(),
+                    played_ms as f64 / 1000.0,
+                )
                 .await;
             self.tracks_played += 1;
         }
         let _ = self.storage.clear_now_playing().await;
         tracing::debug!(target: "cadence::playback", "{} finished ({reason:?}) after {played_ms} ms", current.track.display_title());
         self.publish();
-        self.emit(PlayerEvent::TrackFinished { track: current.track.clone(), played_ms, reason });
+        self.emit(PlayerEvent::TrackFinished {
+            track: current.track.clone(),
+            played_ms,
+            reason,
+        });
     }
 
     /// Remove and return the first waiting queue entry, if any.
@@ -783,7 +1007,16 @@ impl Actor {
 
     async fn play_entry(&mut self, entry: QueueEntry) {
         self.radio = None;
-        self.start(Start { track: entry.track, start_ms: 0, requested_by: entry.requested_by, requested_by_name: entry.requested_by_name, source: Source::Queue, same_track: false, attempt: 0 }).await;
+        self.start(Start {
+            track: entry.track,
+            start_ms: 0,
+            requested_by: entry.requested_by,
+            requested_by_name: entry.requested_by_name,
+            source: Source::Queue,
+            same_track: false,
+            attempt: 0,
+        })
+        .await;
     }
 
     /// Start the first waiting queue entry, or the radio when nothing waits.
@@ -819,7 +1052,16 @@ impl Actor {
         self.radio = Some(station.clone());
         self.publish();
         self.emit(PlayerEvent::RadioStarted(station));
-        self.start(Start { track, start_ms: 0, requested_by: None, requested_by_name: None, source: Source::Radio, same_track: false, attempt: 0 }).await;
+        self.start(Start {
+            track,
+            start_ms: 0,
+            requested_by: None,
+            requested_by_name: None,
+            source: Source::Radio,
+            same_track: false,
+            attempt: 0,
+        })
+        .await;
     }
 
     /// Resolve the track's bytes and start the decoder and the pacer.
@@ -830,7 +1072,15 @@ impl Actor {
     /// cannot be opened is reported as failed and the next one is tried, up to
     /// [`MAX_CONSECUTIVE_FAILURES`] tracks in a row.
     async fn start(&mut self, start: Start) {
-        let Start { track, start_ms, requested_by, requested_by_name, source, same_track, attempt } = start;
+        let Start {
+            track,
+            start_ms,
+            requested_by,
+            requested_by_name,
+            source,
+            same_track,
+            attempt,
+        } = start;
         if let Some(mut previous) = self.current.take() {
             let sent_ms = previous.session.as_mut().map_or(0, Session::stop);
             self.sink.end_transmission();
@@ -842,7 +1092,17 @@ impl Actor {
         self.buffering = true;
         self.last_error = None;
         self.from_cache = false;
-        self.current = Some(Current { track: track.clone(), requested_by, requested_by_name, source, start_ms, session: None, idle_position_ms: start_ms, started_at, attempt });
+        self.current = Some(Current {
+            track: track.clone(),
+            requested_by,
+            requested_by_name,
+            source,
+            start_ms,
+            session: None,
+            idle_position_ms: start_ms,
+            started_at,
+            attempt,
+        });
         self.publish();
 
         let launched = match self.open_source(&track).await {
@@ -883,14 +1143,31 @@ impl Actor {
         let title = current.track.display_title();
         // Nothing was heard on the first attempt: one more try covers a connection that
         // dropped and a download that broke off.
-        if sent_ms == 0 && current.attempt == 0 && source != Source::Radio && may_be_transient(&error) {
+        if sent_ms == 0
+            && current.attempt == 0
+            && source != Source::Radio
+            && may_be_transient(&error)
+        {
             tracing::debug!(target: "cadence::playback", "{title} failed once ({error}); trying again");
             // Boxed: the second attempt may fail again.
-            Box::pin(self.start(Start { track: current.track, start_ms: current.start_ms, requested_by: current.requested_by, requested_by_name: current.requested_by_name, source, same_track: true, attempt: 1 })).await;
+            Box::pin(self.start(Start {
+                track: current.track,
+                start_ms: current.start_ms,
+                requested_by: current.requested_by,
+                requested_by_name: current.requested_by_name,
+                source,
+                same_track: true,
+                attempt: 1,
+            }))
+            .await;
             return;
         }
         self.consecutive_failures += 1;
-        let played = if sent_ms > 0 { format!(" after {}", format_duration(current.start_ms + sent_ms)) } else { String::new() };
+        let played = if sent_ms > 0 {
+            format!(" after {}", format_duration(current.start_ms + sent_ms))
+        } else {
+            String::new()
+        };
         let message = format!("{title} could not be played{played}: {error}");
         tracing::warn!(target: "cadence::playback", "{message}");
         self.last_error = Some(message.clone());
@@ -905,7 +1182,9 @@ impl Actor {
             Box::pin(self.advance()).await;
         } else {
             self.publish();
-            self.emit(PlayerEvent::Error(format!("stopped after {MAX_CONSECUTIVE_FAILURES} tracks in a row could not be played")));
+            self.emit(PlayerEvent::Error(format!(
+                "stopped after {MAX_CONSECUTIVE_FAILURES} tracks in a row could not be played"
+            )));
         }
     }
 
@@ -916,27 +1195,50 @@ impl Actor {
         let client = self.registry.read().await.client().clone();
         match &source.delivery {
             Delivery::File | Delivery::Segments(_) => {
-                let request = source.fetch_request(track).ok_or_else(|| Error::Provider { provider: track.provider.as_str().into(), message: "the track has no downloadable source".into() })?;
+                let request = source.fetch_request(track).ok_or_else(|| Error::Provider {
+                    provider: track.provider.as_str().into(),
+                    message: "the track has no downloadable source".into(),
+                })?;
                 let media = self.cache.open(request).await?;
                 let from_cache = media.info.cached;
-                Ok((PumpSource::Cached(media), Some(source.extension), from_cache))
+                Ok((
+                    PumpSource::Cached(media),
+                    Some(source.extension),
+                    from_cache,
+                ))
             }
             Delivery::Hls => {
                 let headers = header_refs(&source.headers);
                 let (media_url, init_uri) = hls::resolve(&client, &source.url, &headers).await?;
-                let (stream, _titles) = hls::stream(client, media_url, init_uri, source.headers.clone());
-                Ok((PumpSource::Live(StreamMediaSource::new(Box::pin(stream))), Some(source.extension), false))
+                let (stream, _titles) =
+                    hls::stream(client, media_url, init_uri, source.headers.clone());
+                Ok((
+                    PumpSource::Live(StreamMediaSource::new(Box::pin(stream))),
+                    Some(source.extension),
+                    false,
+                ))
             }
             Delivery::Stream => {
                 let headers = header_refs(&source.headers);
                 let response = client.open_stream(&source.url, &headers).await?;
-                let stream = response.bytes_stream().map(|chunk| chunk.map_err(|error| Error::Network(format!("the live stream ended: {error}"))));
-                Ok((PumpSource::Live(StreamMediaSource::new(Box::pin(stream))), Some(source.extension), false))
+                let stream = response.bytes_stream().map(|chunk| {
+                    chunk.map_err(|error| Error::Network(format!("the live stream ended: {error}")))
+                });
+                Ok((
+                    PumpSource::Live(StreamMediaSource::new(Box::pin(stream))),
+                    Some(source.extension),
+                    false,
+                ))
             }
         }
     }
 
-    fn launch(&mut self, source: PumpSource, extension: Option<String>, start_ms: u64) -> Result<Session> {
+    fn launch(
+        &mut self,
+        source: PumpSource,
+        extension: Option<String>,
+        start_ms: u64,
+    ) -> Result<Session> {
         let settings = EncoderSettings::from_settings(&self.settings.audio, self.volume.clone());
         let id = self.next_session_id;
         self.next_session_id += 1;
@@ -944,8 +1246,24 @@ impl Actor {
         let (paused, paused_rx) = watch::channel(false);
         let pump = spawn_pump(source, extension, start_ms, settings, alive_rx.clone());
         let sent_ms = Arc::new(AtomicU64::new(0));
-        let pacer = tokio::spawn(pace(pump.frames, pump.done, self.sink.clone(), paused_rx, alive_rx, sent_ms.clone(), self.done_tx.clone(), id));
-        Ok(Session { id, sent_ms, alive, paused, pump: Some(pump.handle), pacer: Some(pacer) })
+        let pacer = tokio::spawn(pace(
+            pump.frames,
+            pump.done,
+            self.sink.clone(),
+            paused_rx,
+            alive_rx,
+            sent_ms.clone(),
+            self.done_tx.clone(),
+            id,
+        ));
+        Ok(Session {
+            id,
+            sent_ms,
+            alive,
+            paused,
+            pump: Some(pump.handle),
+            pacer: Some(pacer),
+        })
     }
 
     /// Download the next tracks while the current one plays.
@@ -954,7 +1272,12 @@ impl Actor {
         if upcoming == 0 {
             return;
         }
-        let tracks: Vec<Track> = self.queue_entries.iter().take(upcoming).map(|entry| entry.track.clone()).collect();
+        let tracks: Vec<Track> = self
+            .queue_entries
+            .iter()
+            .take(upcoming)
+            .map(|entry| entry.track.clone())
+            .collect();
         if tracks.is_empty() {
             return;
         }
@@ -982,12 +1305,19 @@ impl Actor {
 
     /// The first audio frame of a session reached the sink: now the track is playing.
     fn session_started(&mut self, id: u64) {
-        let Some(current) = self.current.as_ref() else { return };
+        let Some(current) = self.current.as_ref() else {
+            return;
+        };
         if current.session.as_ref().map(|session| session.id) != Some(id) {
             return;
         }
         self.consecutive_failures = 0;
-        let event = PlayerEvent::TrackStarted { track: current.track.clone(), source: current.source, requested_by_name: current.requested_by_name.clone(), from_cache: self.from_cache };
+        let event = PlayerEvent::TrackStarted {
+            track: current.track.clone(),
+            source: current.source,
+            requested_by_name: current.requested_by_name.clone(),
+            from_cache: self.from_cache,
+        };
         self.publish();
         self.emit(event);
         self.schedule_prefetch();
@@ -996,7 +1326,9 @@ impl Actor {
     /// The pacer of the current track ended: the track is over, the decoder failed, or the
     /// session was stopped by a command (which has already handled the track).
     async fn session_done(&mut self, done: SessionDone) {
-        let Some(current) = self.current.take() else { return };
+        let Some(current) = self.current.take() else {
+            return;
+        };
         if current.session.as_ref().map(|session| session.id) != Some(done.id) {
             self.current = Some(current);
             return;
@@ -1023,18 +1355,36 @@ impl Actor {
                 self.consecutive_failures = 0;
             }
             let title = current.track.display_title();
-            self.finish(&current, done.sent_ms, EndReason::Completed).await;
+            self.finish(&current, done.sent_ms, EndReason::Completed)
+                .await;
             self.radio_ended(&title).await;
             return;
         }
         self.consecutive_failures = 0;
-        self.finish(&current, done.sent_ms, EndReason::Completed).await;
+        self.finish(&current, done.sent_ms, EndReason::Completed)
+            .await;
         if repeat == RepeatMode::Track {
-            self.start(Start { track: current.track, start_ms: 0, requested_by: current.requested_by, requested_by_name: current.requested_by_name, source, same_track: true, attempt: 0 }).await;
+            self.start(Start {
+                track: current.track,
+                start_ms: 0,
+                requested_by: current.requested_by,
+                requested_by_name: current.requested_by_name,
+                source,
+                same_track: true,
+                attempt: 0,
+            })
+            .await;
             return;
         }
         if repeat == RepeatMode::Queue {
-            let _ = self.queue.push(&current.track, current.requested_by.as_deref(), current.requested_by_name.as_deref()).await;
+            let _ = self
+                .queue
+                .push(
+                    &current.track,
+                    current.requested_by.as_deref(),
+                    current.requested_by_name.as_deref(),
+                )
+                .await;
             self.refresh_queue().await;
             self.publish();
             self.emit(PlayerEvent::QueueChanged);
@@ -1049,7 +1399,9 @@ impl Actor {
             self.radio = None;
             self.publish();
             self.emit(PlayerEvent::RadioStopped);
-            self.emit(PlayerEvent::Error(format!("the radio stream {title} keeps failing; radio playback stopped")));
+            self.emit(PlayerEvent::Error(format!(
+                "the radio stream {title} keeps failing; radio playback stopped"
+            )));
             return;
         }
         match self.take_entry().await {
@@ -1071,11 +1423,21 @@ fn answer<T>(reply: Option<oneshot::Sender<Result<T>>>, value: Result<T>) {
 /// Errors a second attempt can fix (a dropped connection, a download that broke off, a
 /// link that expired); a missing file or a rejected request fails the same way twice.
 fn may_be_transient(error: &Error) -> bool {
-    !matches!(error, Error::InvalidInput(_) | Error::NotFound(_) | Error::Unauthenticated | Error::PermissionDenied(_) | Error::Config(_))
+    !matches!(
+        error,
+        Error::InvalidInput(_)
+            | Error::NotFound(_)
+            | Error::Unauthenticated
+            | Error::PermissionDenied(_)
+            | Error::Config(_)
+    )
 }
 
 fn header_refs(headers: &[(String, String)]) -> Vec<(&str, &str)> {
-    headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect()
+    headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect()
 }
 
 /// Hand the frames to the sink at real-time speed, one every 20 ms, waiting while the
@@ -1163,10 +1525,20 @@ async fn pace(
         sink.end_transmission();
     }
     tracing::debug!(target: "cadence::playback", "pacer {id}: {sent} frames, completed={completed}, error={error:?}, decoder result seen");
-    let _ = done.send(PacerEvent::Done(SessionDone { id, sent_ms: sent * 20, completed, error })).await;
+    let _ = done
+        .send(PacerEvent::Done(SessionDone {
+            id,
+            sent_ms: sent * 20,
+            completed,
+            error,
+        }))
+        .await;
 }
 
-async fn wait_while_paused(paused: &mut watch::Receiver<bool>, alive: &mut watch::Receiver<bool>) -> bool {
+async fn wait_while_paused(
+    paused: &mut watch::Receiver<bool>,
+    alive: &mut watch::Receiver<bool>,
+) -> bool {
     loop {
         if !*alive.borrow() {
             return false;

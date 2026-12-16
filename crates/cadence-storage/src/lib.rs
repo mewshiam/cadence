@@ -52,7 +52,8 @@ impl Storage {
     /// Open (or create) the database at `path` and run pending migrations.
     pub async fn open(path: &Path) -> Result<Storage> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| Error::Storage(format!("cannot create {}: {e}", parent.display())))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|e| Error::Storage(format!("cannot create {}: {e}", parent.display())))?;
         }
         let options = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))
             .map_err(|e| Error::Storage(format!("invalid database path {}: {e}", path.display())))?
@@ -81,10 +82,17 @@ impl Storage {
         // A single connection keeps the in-memory database alive for every query.
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
-            .connect_with(SqliteConnectOptions::new().in_memory(true).foreign_keys(true))
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .in_memory(true)
+                    .foreign_keys(true),
+            )
             .await
             .map_err(|e| Error::Storage(e.to_string()))?;
-        sqlx::migrate!("./migrations").run(&pool).await.map_err(|e| Error::Storage(format!("migration failed: {e}")))?;
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .map_err(|e| Error::Storage(format!("migration failed: {e}")))?;
         let storage = Storage { pool };
         storage.seed_defaults().await?;
         Ok(storage)
@@ -114,13 +122,21 @@ impl Storage {
     /// Consistent online backup of the whole database into `dest` (SQLite `VACUUM INTO`).
     pub async fn backup_to(&self, dest: &Path) -> Result<()> {
         if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| Error::Storage(format!("cannot create {}: {e}", parent.display())))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|e| Error::Storage(format!("cannot create {}: {e}", parent.display())))?;
         }
         let _ = std::fs::remove_file(dest);
-        let mut conn = self.pool.acquire().await.map_err(|e| Error::Storage(e.to_string()))?;
+        let mut conn = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|e| Error::Storage(e.to_string()))?;
         // VACUUM does not accept bound parameters, so the path is quoted in the statement text.
         let dest_text = dest.display().to_string().replace('\'', "''");
-        sqlx::query(&format!("VACUUM INTO '{dest_text}'")).execute(&mut *conn).await.map_err(|e| Error::Storage(format!("backup failed: {e}")))?;
+        sqlx::query(&format!("VACUUM INTO '{dest_text}'"))
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| Error::Storage(format!("backup failed: {e}")))?;
         Ok(())
     }
 
@@ -130,7 +146,11 @@ impl Storage {
     /// connection: attach, copy every table, detach.
     pub async fn restore_from(&self, source: &Path) -> Result<()> {
         let source_text = source.display().to_string().replace('\'', "''");
-        let mut conn = self.pool.acquire().await.map_err(|e| Error::Storage(e.to_string()))?;
+        let mut conn = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|e| Error::Storage(e.to_string()))?;
         let db: &mut sqlx::SqliteConnection = &mut conn;
         sqlx::query(&format!("ATTACH DATABASE '{source_text}' AS restore_src"))
             .execute(&mut *db)
@@ -150,28 +170,46 @@ impl Storage {
 
     /// Simple health check used by the dashboard's system page.
     pub async fn ping(&self) -> Result<()> {
-        sqlx::query("SELECT 1").execute(&self.pool).await.map_err(|e| Error::Storage(e.to_string()))?;
+        sqlx::query("SELECT 1")
+            .execute(&self.pool)
+            .await
+            .map_err(|e| Error::Storage(e.to_string()))?;
         Ok(())
     }
 
     /// Size of the database file in bytes.
     pub async fn size_bytes(&self) -> Result<u64> {
-        let (pages, page_size): (i64, i64) = sqlx::query_as("SELECT page_count, page_size FROM pragma_page_count(), pragma_page_size()")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|e| Error::Storage(e.to_string()))?;
+        let (pages, page_size): (i64, i64) = sqlx::query_as(
+            "SELECT page_count, page_size FROM pragma_page_count(), pragma_page_size()",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| Error::Storage(e.to_string()))?;
         Ok((pages * page_size) as u64)
     }
 }
 
-
 /// Copy every application table from the attached `restore_src` database into `main`, in one transaction.
 async fn copy_attached_tables(db: &mut sqlx::SqliteConnection) -> Result<()> {
     let tables = [
-        "settings", "roles", "users", "sessions", "queue", "history", "radio_stations", "playlists", "playlist_tracks",
-        "secrets", "meta", "activity", "sound_clips",
+        "settings",
+        "roles",
+        "users",
+        "sessions",
+        "queue",
+        "history",
+        "radio_stations",
+        "playlists",
+        "playlist_tracks",
+        "secrets",
+        "meta",
+        "activity",
+        "sound_clips",
     ];
-    sqlx::query("BEGIN IMMEDIATE").execute(&mut *db).await.map_err(|e| Error::Storage(e.to_string()))?;
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *db)
+        .await
+        .map_err(|e| Error::Storage(e.to_string()))?;
     for table in tables {
         let rows = sqlx::query(&format!("PRAGMA restore_src.table_info({table})"))
             .fetch_all(&mut *db)
@@ -179,20 +217,31 @@ async fn copy_attached_tables(db: &mut sqlx::SqliteConnection) -> Result<()> {
             .map_err(|e| Error::Storage(e.to_string()))?;
         let mut columns = Vec::new();
         for row in rows {
-            columns.push(row.try_get::<String, _>("name").map_err(|e| Error::Storage(e.to_string()))?);
+            columns.push(
+                row.try_get::<String, _>("name")
+                    .map_err(|e| Error::Storage(e.to_string()))?,
+            );
         }
         if columns.is_empty() {
             let _ = sqlx::query("ROLLBACK").execute(&mut *db).await;
             return Err(Error::Storage(format!("backup is missing table {table}")));
         }
         let list = columns.join(", ");
-        sqlx::query(&format!("DELETE FROM main.{table}")).execute(&mut *db).await.map_err(|e| Error::Storage(e.to_string()))?;
-        sqlx::query(&format!("INSERT INTO main.{table} ({list}) SELECT {list} FROM restore_src.{table}"))
+        sqlx::query(&format!("DELETE FROM main.{table}"))
             .execute(&mut *db)
             .await
-            .map_err(|e| Error::Storage(format!("restore of {table} failed: {e}")))?;
+            .map_err(|e| Error::Storage(e.to_string()))?;
+        sqlx::query(&format!(
+            "INSERT INTO main.{table} ({list}) SELECT {list} FROM restore_src.{table}"
+        ))
+        .execute(&mut *db)
+        .await
+        .map_err(|e| Error::Storage(format!("restore of {table} failed: {e}")))?;
     }
-    sqlx::query("COMMIT").execute(&mut *db).await.map_err(|e| Error::Storage(e.to_string()))?;
+    sqlx::query("COMMIT")
+        .execute(&mut *db)
+        .await
+        .map_err(|e| Error::Storage(e.to_string()))?;
     Ok(())
 }
 
@@ -210,14 +259,21 @@ mod tests {
 
     #[tokio::test]
     async fn backup_and_restore_round_trip() {
-        let dir = std::env::temp_dir().join(format!("cadence-backup-test-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("cadence-backup-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let storage = Storage::open(&dir.join("source.db")).await.unwrap();
-        storage.set_setting_section("teamspeak", &serde_json::json!({"host": "ts.example.org"})).await.unwrap();
+        storage
+            .set_setting_section("teamspeak", &serde_json::json!({"host": "ts.example.org"}))
+            .await
+            .unwrap();
         let backup = dir.join("backup.db");
         storage.backup_to(&backup).await.unwrap();
         if !backup.exists() {
-            let entries: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            let entries: Vec<String> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
             panic!("backup {} missing; dir has {entries:?}", backup.display());
         }
         let target = Storage::open(&dir.join("target.db")).await.unwrap();

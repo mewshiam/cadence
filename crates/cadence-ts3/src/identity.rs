@@ -49,10 +49,18 @@ impl IdentityStore {
     }
 
     pub fn load(&self) -> Result<Identity> {
-        let text = fs::read_to_string(&self.path)
-            .map_err(|e| Error::TeamSpeak(format!("cannot read the identity file {}: {e}", self.path.display())))?;
-        let stored: Stored = serde_json::from_str(&text)
-            .map_err(|e| Error::TeamSpeak(format!("the identity file {} is damaged: {e}", self.path.display())))?;
+        let text = fs::read_to_string(&self.path).map_err(|e| {
+            Error::TeamSpeak(format!(
+                "cannot read the identity file {}: {e}",
+                self.path.display()
+            ))
+        })?;
+        let stored: Stored = serde_json::from_str(&text).map_err(|e| {
+            Error::TeamSpeak(format!(
+                "the identity file {} is damaged: {e}",
+                self.path.display()
+            ))
+        })?;
         Ok(stored.identity)
     }
 
@@ -74,8 +82,9 @@ impl IdentityStore {
         let text = serde_json::to_string_pretty(&stored)
             .map_err(|e| Error::TeamSpeak(format!("cannot encode the identity: {e}")))?;
         if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| Error::TeamSpeak(format!("cannot create {}: {e}", parent.display())))?;
+            fs::create_dir_all(parent).map_err(|e| {
+                Error::TeamSpeak(format!("cannot create {}: {e}", parent.display()))
+            })?;
         }
         let temporary = self.path.with_extension("tmp");
         let mut file = fs::File::create(&temporary)
@@ -84,8 +93,9 @@ impl IdentityStore {
             .and_then(|()| file.sync_all())
             .map_err(|e| Error::TeamSpeak(format!("cannot write {}: {e}", temporary.display())))?;
         drop(file);
-        fs::rename(&temporary, &self.path)
-            .map_err(|e| Error::TeamSpeak(format!("cannot replace {}: {e}", self.path.display())))?;
+        fs::rename(&temporary, &self.path).map_err(|e| {
+            Error::TeamSpeak(format!("cannot replace {}: {e}", self.path.display()))
+        })?;
         Ok(())
     }
 }
@@ -109,7 +119,8 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let directory = std::env::temp_dir().join(format!("cadence-identity-{name}-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("cadence-identity-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         directory
     }
@@ -121,7 +132,11 @@ mod tests {
         let first = store.load_or_create().unwrap();
         let second = store.load_or_create().unwrap();
         assert_eq!(uid_of(&first), uid_of(&second));
-        assert!(first.level() >= 8, "a fresh identity must reach level 8, got {}", first.level());
+        assert!(
+            first.level() >= 8,
+            "a fresh identity must reach level 8, got {}",
+            first.level()
+        );
         assert!(store.path().exists());
         let _ = fs::remove_dir_all(&directory);
     }

@@ -35,11 +35,17 @@ pub struct DownloadState {
 
 impl DownloadShared {
     pub fn new(tmp_path: PathBuf) -> Arc<Self> {
-        Arc::new(Self { state: Mutex::new(DownloadState::default()), wake: Condvar::new(), tmp_path })
+        Arc::new(Self {
+            state: Mutex::new(DownloadState::default()),
+            wake: Condvar::new(),
+            tmp_path,
+        })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, DownloadState> {
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn snapshot(&self) -> (u64, Option<u64>, Option<std::result::Result<(), String>>) {
@@ -74,7 +80,16 @@ impl DownloadingSource {
     /// Open a second handle on the file `shared` describes.
     pub fn open(shared: Arc<DownloadShared>) -> io::Result<Self> {
         let file = File::open(&shared.tmp_path)?;
-        Ok(Self { file, shared, position: 0 })
+        Ok(Self {
+            file,
+            shared,
+            position: 0,
+        })
+    }
+
+    /// Path of the file being read; it is renamed into the cache when the download completes.
+    pub fn tmp_path(&self) -> PathBuf {
+        self.shared.tmp_path.clone()
     }
 }
 
@@ -91,15 +106,28 @@ impl Read for DownloadingSource {
                 }
                 match &state.result {
                     Some(Ok(())) => return Ok(0),
-                    Some(Err(message)) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, message.clone())),
-                    None => state = self.shared.wake.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner()),
+                    Some(Err(message)) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::UnexpectedEof,
+                            message.clone(),
+                        ))
+                    }
+                    None => {
+                        state = self
+                            .shared
+                            .wake
+                            .wait(state)
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    }
                 }
             }
         };
         let wanted = out.len().min(available as usize);
         let read = self.file.read(&mut out[..wanted])?;
         if read == 0 {
-            return Err(io::Error::other("the download reported data that is not in its file"));
+            return Err(io::Error::other(
+                "the download reported data that is not in its file",
+            ));
         }
         self.position += read as u64;
         Ok(read)
@@ -114,11 +142,19 @@ impl Seek for DownloadingSource {
             SeekFrom::Current(n) => self.position as i64 + n,
             SeekFrom::End(n) => match total {
                 Some(total) => total as i64 + n,
-                None => return Err(io::Error::new(io::ErrorKind::Unsupported, "the length of the download is not known yet")),
+                None => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "the length of the download is not known yet",
+                    ))
+                }
             },
         };
         if target < 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "seek before start"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "seek before start",
+            ));
         }
         self.position = self.file.seek(SeekFrom::Start(target as u64))?;
         Ok(self.position)
@@ -184,7 +220,19 @@ impl Download {
         max_file_bytes: u64,
         mode: DownloadMode,
     ) -> Self {
-        Self { client, url, segments, headers, file: Some(file), shared, paths, meta, max_file_bytes, mode, written: 0 }
+        Self {
+            client,
+            url,
+            segments,
+            headers,
+            file: Some(file),
+            shared,
+            paths,
+            meta,
+            max_file_bytes,
+            mode,
+            written: 0,
+        }
     }
 
     /// Download the whole file. On success the file has been moved into the cache (or removed
@@ -194,7 +242,7 @@ impl Download {
         match &result {
             Ok(_) => {}
             Err(e) => {
-                tracing::warn!(target: "cadence::cache", "download of {} failed: {e}", redact(&self.url.to_string()));
+                tracing::warn!(target: "cadence::cache", "download of {} failed: {e}", redact(self.url.as_ref()));
                 let _ = std::fs::remove_file(&self.shared.tmp_path);
             }
         }
@@ -207,7 +255,10 @@ impl Download {
 
     /// Write one chunk from the blocking pool; the bytes are in the file once this returns.
     async fn write_chunk(&mut self, chunk: &[u8]) -> Result<()> {
-        let mut file = self.file.take().ok_or_else(|| Error::Internal("download file already closed".into()))?;
+        let mut file = self
+            .file
+            .take()
+            .ok_or_else(|| Error::Internal("download file already closed".into()))?;
         let data = chunk.to_vec();
         let length = data.len();
         let written = tokio::task::spawn_blocking(move || {
@@ -224,14 +275,28 @@ impl Download {
     }
 
     /// Copy one response into the file; returns how many bytes it held.
-    async fn copy_response(&mut self, url: &Url, response: reqwest::Response, hasher: &mut Sha256, keep: &mut bool) -> Result<u64> {
+    async fn copy_response(
+        &mut self,
+        url: &Url,
+        response: reqwest::Response,
+        hasher: &mut Sha256,
+        keep: &mut bool,
+    ) -> Result<u64> {
         let total = response.content_length();
         let mut stream = response.bytes_stream();
         let mut part_written: u64 = 0;
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| Error::Network(format!("download of {} was interrupted after {part_written} bytes: {e}", redact(&url.to_string()))))?;
+            let chunk = chunk.map_err(|e| {
+                Error::Network(format!(
+                    "download of {} was interrupted after {part_written} bytes: {e}",
+                    redact(url.as_ref())
+                ))
+            })?;
             if !chunk.is_empty() && total == Some(part_written) {
-                return Err(Error::Network(format!("{} sent more data than it announced", redact(&url.to_string()))));
+                return Err(Error::Network(format!(
+                    "{} sent more data than it announced",
+                    redact(url.as_ref())
+                )));
             }
             self.write_chunk(&chunk).await?;
             hasher.update(&chunk);
@@ -245,7 +310,10 @@ impl Download {
         }
         if let Some(total) = total {
             if part_written != total {
-                return Err(Error::Network(format!("{} sent {part_written} of {total} bytes", redact(&url.to_string()))));
+                return Err(Error::Network(format!(
+                    "{} sent {part_written} of {total} bytes",
+                    redact(url.as_ref())
+                )));
             }
         }
         Ok(part_written)
@@ -253,49 +321,73 @@ impl Download {
 
     async fn download(&mut self) -> Result<DownloadOutcome> {
         let headers = self.headers.clone();
-        let parts: Vec<Url> = if self.segments.is_empty() { vec![self.url.clone()] } else { self.segments.clone() };
+        let parts: Vec<Url> = if self.segments.is_empty() {
+            vec![self.url.clone()]
+        } else {
+            self.segments.clone()
+        };
         let mut hasher = Sha256::new();
         let mut keep = true;
         for part in &parts {
-            let refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let refs: Vec<(&str, &str)> = headers
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
             let response = self.client.open_stream(part, &refs).await?;
             // A single file that is known to be too large is refused before it is read; the
             // parts of a segmented download only add up while they arrive.
             if parts.len() == 1 {
                 let total = response.content_length();
-                keep = self.max_file_bytes == 0 || total.is_none_or(|total| total <= self.max_file_bytes);
+                keep = self.max_file_bytes == 0
+                    || total.is_none_or(|total| total <= self.max_file_bytes);
                 self.shared.lock().total = total;
             }
-            self.copy_response(part, response, &mut hasher, &mut keep).await?;
+            self.copy_response(part, response, &mut hasher, &mut keep)
+                .await?;
             if !keep && self.mode == DownloadMode::Background {
                 let _ = std::fs::remove_file(&self.shared.tmp_path);
-                return Ok(DownloadOutcome::TooLarge { bytes: self.written });
+                return Ok(DownloadOutcome::TooLarge {
+                    bytes: self.written,
+                });
             }
         }
 
         if !keep {
             // Played from the temporary file, which goes away once the last reader closes it.
             let _ = std::fs::remove_file(&self.shared.tmp_path);
-            return Ok(DownloadOutcome::TooLarge { bytes: self.written });
+            return Ok(DownloadOutcome::TooLarge {
+                bytes: self.written,
+            });
         }
         std::fs::create_dir_all(&self.paths.dir)?;
         entry::replace_file(&self.shared.tmp_path, &self.paths.data)?;
         self.meta.bytes = self.written;
         self.meta.sha256 = hex::encode(hasher.finalize());
         entry::write_meta(&self.paths, &self.meta)?;
-        Ok(DownloadOutcome::Stored { bytes: self.written })
+        Ok(DownloadOutcome::Stored {
+            bytes: self.written,
+        })
     }
 }
 
 /// Stream the parts of a segmented download in order without storing anything.
-pub async fn open_segments_uncached(client: Arc<MediaHttpClient>, segments: Vec<Url>, headers: Vec<(String, String)>) -> Result<Box<dyn MediaSource>> {
+pub async fn open_segments_uncached(
+    client: Arc<MediaHttpClient>,
+    segments: Vec<Url>,
+    headers: Vec<(String, String)>,
+) -> Result<Box<dyn MediaSource>> {
     struct Parts {
         client: Arc<MediaHttpClient>,
         headers: Vec<(String, String)>,
         remaining: std::vec::IntoIter<Url>,
         current: Option<ByteStream>,
     }
-    let parts = Parts { client, headers, remaining: segments.into_iter(), current: None };
+    let parts = Parts {
+        client,
+        headers,
+        remaining: segments.into_iter(),
+        current: None,
+    };
     let stream = futures::stream::unfold(parts, |mut parts| async move {
         loop {
             let chunk = match parts.current.as_mut() {
@@ -310,11 +402,21 @@ pub async fn open_segments_uncached(client: Arc<MediaHttpClient>, segments: Vec<
             parts.current = None;
             match parts.remaining.next() {
                 Some(url) => {
-                    let headers: Vec<(&str, &str)> = parts.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                    let headers: Vec<(&str, &str)> = parts
+                        .headers
+                        .iter()
+                        .map(|(k, v)| (k.as_str(), v.as_str()))
+                        .collect();
                     match parts.client.open_stream(&url, &headers).await {
                         Ok(response) => {
-                            let label = redact(&url.to_string());
-                            let body = response.bytes_stream().map(move |chunk| chunk.map_err(|e| Error::Network(format!("download of {label} was interrupted: {e}"))));
+                            let label = redact(url.as_ref());
+                            let body = response.bytes_stream().map(move |chunk| {
+                                chunk.map_err(|e| {
+                                    Error::Network(format!(
+                                        "download of {label} was interrupted: {e}"
+                                    ))
+                                })
+                            });
                             parts.current = Some(Box::pin(body));
                         }
                         Err(error) => return Some((Err(error), parts)),
@@ -329,15 +431,22 @@ pub async fn open_segments_uncached(client: Arc<MediaHttpClient>, segments: Vec<
 
 /// Stream a file without storing it: range requests when the server supports them (seekable,
 /// needed by MP4), a plain stream otherwise.
-pub async fn open_uncached(client: Arc<MediaHttpClient>, url: Url, headers: Vec<(String, String)>) -> Result<Box<dyn MediaSource>> {
+pub async fn open_uncached(
+    client: Arc<MediaHttpClient>,
+    url: Url,
+    headers: Vec<(String, String)>,
+) -> Result<Box<dyn MediaSource>> {
     if let Ok(source) = HttpRangeSource::open(client.clone(), url.clone(), headers.clone()).await {
         return Ok(Box::new(source));
     }
-    let refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let refs: Vec<(&str, &str)> = headers
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
     let response = client.open_stream(&url, &refs).await?;
-    let label = redact(&url.to_string());
-    let stream = response
-        .bytes_stream()
-        .map(move |chunk| chunk.map_err(|e| Error::Network(format!("download of {label} was interrupted: {e}"))));
+    let label = redact(url.as_ref());
+    let stream = response.bytes_stream().map(move |chunk| {
+        chunk.map_err(|e| Error::Network(format!("download of {label} was interrupted: {e}")))
+    });
     Ok(Box::new(StreamMediaSource::new(Box::pin(stream))))
 }

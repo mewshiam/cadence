@@ -20,16 +20,29 @@ pub struct IcyHeaders {
     pub metaint: Option<usize>,
 }
 
-pub const ICY_REQUEST_HEADERS: [(&str, &str); 2] = [("Icy-MetaData", "1"), ("Accept", "audio/*,application/ogg,*/*")];
+pub const ICY_REQUEST_HEADERS: [(&str, &str); 2] = [
+    ("Icy-MetaData", "1"),
+    ("Accept", "audio/*,application/ogg,*/*"),
+];
 
 pub fn parse_icy_headers(response: &reqwest::Response) -> IcyHeaders {
-    let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::trim).map(str::to_string).filter(|v| !v.is_empty());
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .map(str::to_string)
+            .filter(|v| !v.is_empty())
+    };
     IcyHeaders {
         name: header("icy-name"),
         genre: header("icy-genre"),
         url: header("icy-url"),
         bitrate_kbps: header("icy-br").and_then(|v| v.parse().ok()),
-        metaint: header("icy-metaint").and_then(|v| v.parse().ok()).filter(|v: &usize| *v > 0),
+        metaint: header("icy-metaint")
+            .and_then(|v| v.parse().ok())
+            .filter(|v: &usize| *v > 0),
     }
 }
 
@@ -68,7 +81,10 @@ pub fn parse_metadata(block: &[u8]) -> Vec<(String, String)> {
         if !key.is_empty() {
             entries.push((key, value.trim().to_string()));
         }
-        rest = after[consumed..].trim_start().trim_start_matches(';').trim_start();
+        rest = after[consumed..]
+            .trim_start()
+            .trim_start_matches(';')
+            .trim_start();
         if rest.is_empty() {
             break;
         }
@@ -90,7 +106,15 @@ pub struct IcyReader<S> {
 impl<S> IcyReader<S> {
     pub fn new(inner: S, metaint: Option<usize>, titles: watch::Sender<Option<String>>) -> Self {
         let metaint = metaint.unwrap_or(0);
-        Self { inner, bytes_until_meta: metaint, metaint, buffer: BytesMut::new(), pending: VecDeque::new(), titles, ended: false }
+        Self {
+            inner,
+            bytes_until_meta: metaint,
+            metaint,
+            buffer: BytesMut::new(),
+            pending: VecDeque::new(),
+            titles,
+            ended: false,
+        }
     }
 }
 
@@ -113,7 +137,9 @@ impl<S: Stream<Item = reqwest::Result<Bytes>> + Unpin> Stream for IcyReader<S> {
                 }
                 Some(Err(e)) => {
                     this.ended = true;
-                    return Poll::Ready(Some(Err(cadence_core::Error::Network(format!("radio stream interrupted: {e}")))));
+                    return Poll::Ready(Some(Err(cadence_core::Error::Network(format!(
+                        "radio stream interrupted: {e}"
+                    )))));
                 }
                 None => {
                     this.ended = true;
@@ -140,7 +166,8 @@ impl<S> IcyReader<S> {
                 if self.buffer.len() < self.bytes_until_meta {
                     return;
                 }
-                self.pending.push_back(self.buffer.split_to(self.bytes_until_meta).freeze());
+                self.pending
+                    .push_back(self.buffer.split_to(self.bytes_until_meta).freeze());
                 self.bytes_until_meta = 0;
             }
             // one length byte, then length * 16 bytes of metadata
@@ -153,7 +180,10 @@ impl<S> IcyReader<S> {
             }
             let _ = self.buffer.split_to(1);
             let block = self.buffer.split_to(length);
-            if let Some((_, title)) = parse_metadata(&block).into_iter().find(|(key, _)| key == "StreamTitle") {
+            if let Some((_, title)) = parse_metadata(&block)
+                .into_iter()
+                .find(|(key, _)| key == "StreamTitle")
+            {
                 if this_title_differs(&self.titles, &title) {
                     let _ = self.titles.send(Some(title));
                 }
@@ -186,8 +216,14 @@ mod tests {
     fn metadata_blocks_parse() {
         let block = metadata("StreamTitle='Artist - It's over';StreamUrl='https://x';");
         let entries = parse_metadata(&block[1..]);
-        assert_eq!(entries[0], ("StreamTitle".to_string(), "Artist - It's over".to_string()));
-        assert_eq!(entries[1], ("StreamUrl".to_string(), "https://x".to_string()));
+        assert_eq!(
+            entries[0],
+            ("StreamTitle".to_string(), "Artist - It's over".to_string())
+        );
+        assert_eq!(
+            entries[1],
+            ("StreamUrl".to_string(), "https://x".to_string())
+        );
         assert!(parse_metadata(&[0u8; 16]).is_empty());
     }
 
@@ -197,13 +233,19 @@ mod tests {
         let (titles, _title_rx) = watch::channel(None::<String>);
         let mut audio = vec![0xAAu8; 100];
         audio.extend_from_slice(&metadata("StreamTitle='Song A'"));
-        audio.extend_from_slice(&vec![0xBBu8; 100]);
+        audio.extend_from_slice(&[0xBBu8; 100]);
         audio.extend_from_slice(&[0u8]); // empty metadata block
-        audio.extend_from_slice(&vec![0xCCu8; 50]);
+        audio.extend_from_slice(&[0xCCu8; 50]);
         // deliver in odd chunk sizes so block boundaries are split
-        tx.send(Ok(Bytes::copy_from_slice(&audio[..37]))).await.unwrap();
-        tx.send(Ok(Bytes::copy_from_slice(&audio[37..150]))).await.unwrap();
-        tx.send(Ok(Bytes::copy_from_slice(&audio[150..]))).await.unwrap();
+        tx.send(Ok(Bytes::copy_from_slice(&audio[..37])))
+            .await
+            .unwrap();
+        tx.send(Ok(Bytes::copy_from_slice(&audio[37..150])))
+            .await
+            .unwrap();
+        tx.send(Ok(Bytes::copy_from_slice(&audio[150..])))
+            .await
+            .unwrap();
         drop(tx);
         let mut reader = IcyReader::new(ReceiverStream::new(rx), Some(100), titles.clone());
         let mut out = BytesMut::new();

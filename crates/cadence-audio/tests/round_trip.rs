@@ -6,7 +6,9 @@ mod common;
 
 use std::io::Cursor;
 
-use cadence_audio::{decode_all_to_48k, AudioReader, FrameSplitter, OpusStreamEncoder, FRAME_SAMPLES_TOTAL};
+use cadence_audio::{
+    decode_all_to_48k, AudioReader, FrameSplitter, OpusStreamEncoder, FRAME_SAMPLES_TOTAL,
+};
 use common::{is_dominant_tone, snr_db, stereo_sine, wav_bytes};
 
 #[test]
@@ -28,9 +30,18 @@ fn wav_to_opus_round_trip_preserves_the_signal() {
     }
     // Opus pre-skip: the decoder output is delayed by a few hundred samples.
     let snr = snr_db(&reference, &reconstructed, 2_000);
-    eprintln!("round-trip SNR {snr:.1} dB over {} frames", reconstructed.len() / 2);
+    eprintln!(
+        "round-trip SNR {snr:.1} dB over {} frames",
+        reconstructed.len() / 2
+    );
     assert!(snr > 20.0, "SNR {snr} dB");
-    assert!(is_dominant_tone(&reconstructed, 48_000, 440.0, &[880.0, 1_000.0, 2_000.0], 20.0));
+    assert!(is_dominant_tone(
+        &reconstructed,
+        48_000,
+        440.0,
+        &[880.0, 1_000.0, 2_000.0],
+        20.0
+    ));
 }
 
 #[test]
@@ -45,16 +56,28 @@ fn seeking_lands_on_the_requested_position() {
     reader.seek(1_200).unwrap();
     let mut tail = Vec::new();
     while tail.len() < 48_000 * 2 * 3 / 10 {
-        tail.extend(reader.next().unwrap().unwrap().samples);
+        tail.extend(reader.read().unwrap().unwrap().samples);
     }
-    assert!(is_dominant_tone(&tail, 48_000, 880.0, &[440.0, 1_320.0], 20.0));
+    assert!(is_dominant_tone(
+        &tail,
+        48_000,
+        880.0,
+        &[440.0, 1_320.0],
+        20.0
+    ));
 
     reader.seek(100).unwrap();
     let mut head = Vec::new();
     while head.len() < 48_000 * 2 * 3 / 10 {
-        head.extend(reader.next().unwrap().unwrap().samples);
+        head.extend(reader.read().unwrap().unwrap().samples);
     }
-    assert!(is_dominant_tone(&head, 48_000, 440.0, &[880.0, 1_320.0], 20.0));
+    assert!(is_dominant_tone(
+        &head,
+        48_000,
+        440.0,
+        &[880.0, 1_320.0],
+        20.0
+    ));
 }
 
 #[test]
@@ -64,10 +87,10 @@ fn unseekable_streams_report_their_limitation() {
     assert!(!reader.info().seekable);
     assert!(reader.seek(100).is_err());
     let mut total = 0;
-    while let Some(chunk) = reader.next().unwrap() {
+    while let Some(chunk) = reader.read().unwrap() {
         total += chunk.samples.len() / 2;
     }
-    assert!(total >= 24_000 - 4_800 && total <= 24_000, "{total} frames");
+    assert!((24_000 - 4_800..=24_000).contains(&total), "{total} frames");
 }
 
 /// A source that refuses to seek, like a live radio stream.
@@ -77,7 +100,9 @@ struct NonSeekable {
 
 impl NonSeekable {
     fn new(data: Vec<u8>) -> Self {
-        Self { data: Cursor::new(data) }
+        Self {
+            data: Cursor::new(data),
+        }
     }
 }
 
@@ -89,7 +114,10 @@ impl std::io::Read for NonSeekable {
 
 impl std::io::Seek for NonSeekable {
     fn seek(&mut self, _: std::io::SeekFrom) -> std::io::Result<u64> {
-        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "cannot seek"))
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "cannot seek",
+        ))
     }
 }
 

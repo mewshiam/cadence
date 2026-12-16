@@ -26,7 +26,11 @@ impl OpusStreamEncoder {
         // Music at full band; never restrict the bandwidth to save a few kbit/s.
         encoder.force_bandwidth = Some(Bandwidth::Fullband);
         encoder.signal_type = Some(SignalType::Music);
-        Ok(Self { encoder, mono, bitrate_bps: bitrate_bps.clamp(16_000, 320_000) })
+        Ok(Self {
+            encoder,
+            mono,
+            bitrate_bps: bitrate_bps.clamp(16_000, 320_000),
+        })
     }
 
     pub fn bitrate_bps(&self) -> u32 {
@@ -35,9 +39,16 @@ impl OpusStreamEncoder {
 
     /// Encode one 20 ms frame. The slice must hold 960 samples per channel (1920 for stereo).
     pub fn encode_frame(&mut self, frame: &[f32]) -> Result<Vec<u8>> {
-        let expected = if self.mono { FRAME_SAMPLES } else { FRAME_SAMPLES_TOTAL };
+        let expected = if self.mono {
+            FRAME_SAMPLES
+        } else {
+            FRAME_SAMPLES_TOTAL
+        };
         if frame.len() != expected {
-            return Err(Error::Audio(format!("Opus frame must have {expected} samples, got {}", frame.len())));
+            return Err(Error::Audio(format!(
+                "Opus frame must have {expected} samples, got {}",
+                frame.len()
+            )));
         }
         let mut output = vec![0u8; MAX_PACKET];
         let written = self
@@ -50,7 +61,14 @@ impl OpusStreamEncoder {
 
     /// An encoded frame of digital silence (used to keep the stream alive while paused).
     pub fn encode_silence(&mut self) -> Result<Vec<u8>> {
-        let silence = vec![0f32; if self.mono { FRAME_SAMPLES } else { FRAME_SAMPLES_TOTAL }];
+        let silence = vec![
+            0f32;
+            if self.mono {
+                FRAME_SAMPLES
+            } else {
+                FRAME_SAMPLES_TOTAL
+            }
+        ];
         self.encode_frame(&silence)
     }
 }
@@ -62,7 +80,9 @@ mod tests {
     #[test]
     fn encodes_stereo_frames() {
         let mut encoder = OpusStreamEncoder::new(128_000, 5, false, false).unwrap();
-        let frame: Vec<f32> = (0..FRAME_SAMPLES_TOTAL).map(|i| ((i / 2) as f32 / 48.0).sin() * 0.5).collect();
+        let frame: Vec<f32> = (0..FRAME_SAMPLES_TOTAL)
+            .map(|i| ((i / 2) as f32 / 48.0).sin() * 0.5)
+            .collect();
         let packet = encoder.encode_frame(&frame).unwrap();
         assert!((2..=MAX_PACKET).contains(&packet.len()));
         assert!(encoder.encode_frame(&frame[..100]).is_err());

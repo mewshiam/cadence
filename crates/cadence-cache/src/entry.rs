@@ -22,13 +22,25 @@ pub fn file_key(source_key: &str) -> String {
 
 /// Current time in milliseconds since the Unix epoch (0 if the clock is before 1970).
 pub fn now_millis() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// Reduce a provider's container hint to lower-case letters and digits (`m4a`, `webm`).
 pub fn sanitize_extension(extension: &str) -> String {
-    let cleaned: String = extension.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect::<String>().to_ascii_lowercase();
-    if cleaned.is_empty() { "bin".to_string() } else { cleaned }
+    let cleaned: String = extension
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(8)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if cleaned.is_empty() {
+        "bin".to_string()
+    } else {
+        cleaned
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -57,14 +69,22 @@ pub struct EntryPaths {
 impl EntryPaths {
     pub fn new(root: &Path, key: &str, extension: &str) -> Self {
         let dir = root.join(&key[..2.min(key.len())]);
-        Self { dir: dir.clone(), data: dir.join(format!("{key}.{extension}")), meta: dir.join(format!("{key}.{META_SUFFIX}")) }
+        Self {
+            dir: dir.clone(),
+            data: dir.join(format!("{key}.{extension}")),
+            meta: dir.join(format!("{key}.{META_SUFFIX}")),
+        }
     }
 
     /// Data and metadata paths for a metadata file found while scanning.
     pub fn from_meta_path(meta: &Path, extension: &str) -> Option<Self> {
         let dir = meta.parent()?.to_path_buf();
         let key = meta.file_stem()?.to_str()?;
-        Some(Self { data: dir.join(format!("{key}.{extension}")), meta: meta.to_path_buf(), dir })
+        Some(Self {
+            data: dir.join(format!("{key}.{extension}")),
+            meta: meta.to_path_buf(),
+            dir,
+        })
     }
 
     pub fn remove(&self) {
@@ -76,13 +96,18 @@ impl EntryPaths {
 pub fn read_meta(path: &Path) -> Option<EntryMeta> {
     let text = std::fs::read_to_string(path).ok()?;
     let meta: EntryMeta = serde_json::from_str(&text).ok()?;
-    (meta.version == FORMAT_VERSION && !meta.source_key.is_empty() && meta.extension.chars().all(|c| c.is_ascii_alphanumeric()) && !meta.extension.is_empty()).then_some(meta)
+    (meta.version == FORMAT_VERSION
+        && !meta.source_key.is_empty()
+        && meta.extension.chars().all(|c| c.is_ascii_alphanumeric())
+        && !meta.extension.is_empty())
+    .then_some(meta)
 }
 
 /// Write the metadata next to the data file, replacing any previous version atomically.
 pub fn write_meta(paths: &EntryPaths, meta: &EntryMeta) -> std::io::Result<()> {
     std::fs::create_dir_all(&paths.dir)?;
-    let text = serde_json::to_vec_pretty(meta).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let text = serde_json::to_vec_pretty(meta)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     let tmp = paths.meta.with_extension("json.tmp");
     std::fs::write(&tmp, text)?;
     replace_file(&tmp, &paths.meta)
@@ -110,7 +135,9 @@ mod tests {
         assert_eq!(file_key("youtube:dQw4w9WgXcQ:itag140").len(), 64);
         assert_eq!(file_key("a"), file_key("a"));
         assert_ne!(file_key("a"), file_key("b"));
-        assert!(file_key("track/with:odd chars").chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(file_key("track/with:odd chars")
+            .chars()
+            .all(|c| c.is_ascii_hexdigit()));
     }
 
     #[test]

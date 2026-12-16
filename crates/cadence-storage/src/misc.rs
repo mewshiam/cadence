@@ -34,12 +34,19 @@ impl Storage {
     }
 
     pub async fn secret_delete(&self, key: &str) -> Result<()> {
-        sqlx::query("DELETE FROM secrets WHERE key = ?1").bind(key).execute(&self.pool).await.map_err(map_sql)?;
+        sqlx::query("DELETE FROM secrets WHERE key = ?1")
+            .bind(key)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sql)?;
         Ok(())
     }
 
     pub async fn secret_keys(&self) -> Result<Vec<String>> {
-        let keys: Vec<String> = sqlx::query_scalar("SELECT key FROM secrets ORDER BY key").fetch_all(&self.pool).await.map_err(map_sql)?;
+        let keys: Vec<String> = sqlx::query_scalar("SELECT key FROM secrets ORDER BY key")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sql)?;
         Ok(keys)
     }
 
@@ -76,14 +83,21 @@ impl Storage {
     }
 
     pub async fn activity_clear(&self) -> Result<()> {
-        sqlx::query("DELETE FROM activity").execute(&self.pool).await.map_err(map_sql)?;
+        sqlx::query("DELETE FROM activity")
+            .execute(&self.pool)
+            .await
+            .map_err(map_sql)?;
         Ok(())
     }
 
     // ----- meta ------------------------------------------------------------
 
     pub async fn meta_get(&self, key: &str) -> Result<Option<String>> {
-        sqlx::query_scalar::<_, String>("SELECT value FROM meta WHERE key = ?1").bind(key).fetch_optional(&self.pool).await.map_err(map_sql)
+        sqlx::query_scalar::<_, String>("SELECT value FROM meta WHERE key = ?1")
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_sql)
     }
 
     pub async fn meta_set(&self, key: &str, value: &str) -> Result<()> {
@@ -116,16 +130,31 @@ mod tests {
     async fn secrets_activity_and_meta() {
         let storage = Storage::open_in_memory().await.unwrap();
         assert!(storage.secret_get("ts_identity").await.unwrap().is_none());
-        storage.secret_set("ts_identity", b"\x01\x02\x03").await.unwrap();
-        assert_eq!(storage.secret_get("ts_identity").await.unwrap().unwrap(), vec![1, 2, 3]);
+        storage
+            .secret_set("ts_identity", b"\x01\x02\x03")
+            .await
+            .unwrap();
+        assert_eq!(
+            storage.secret_get("ts_identity").await.unwrap().unwrap(),
+            vec![1, 2, 3]
+        );
         storage.secret_set("ts_identity", b"rotated").await.unwrap();
-        assert_eq!(storage.secret_get("ts_identity").await.unwrap().unwrap(), b"rotated");
-        assert_eq!(storage.secret_keys().await.unwrap(), vec!["ts_identity".to_string()]);
+        assert_eq!(
+            storage.secret_get("ts_identity").await.unwrap().unwrap(),
+            b"rotated"
+        );
+        assert_eq!(
+            storage.secret_keys().await.unwrap(),
+            vec!["ts_identity".to_string()]
+        );
         storage.secret_delete("ts_identity").await.unwrap();
         assert!(storage.secret_get("ts_identity").await.unwrap().is_none());
         assert!(storage.secret_set(" ", b"x").await.is_err());
 
-        storage.activity_add("play", "Started Track a").await.unwrap();
+        storage
+            .activity_add("play", "Started Track a")
+            .await
+            .unwrap();
         storage.activity_add("stop", "Stopped").await.unwrap();
         let events = storage.activity(10).await.unwrap();
         assert_eq!(events.len(), 2);
@@ -139,6 +168,9 @@ mod tests {
         storage.record_shutdown().await.unwrap();
         assert!(storage.meta_get("last_shutdown").await.unwrap().is_some());
         storage.meta_set("schema_note", "hello").await.unwrap();
-        assert_eq!(storage.meta_get("schema_note").await.unwrap().as_deref(), Some("hello"));
+        assert_eq!(
+            storage.meta_get("schema_note").await.unwrap().as_deref(),
+            Some("hello")
+        );
     }
 }

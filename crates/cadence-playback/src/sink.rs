@@ -41,11 +41,17 @@ pub struct RecordingSink {
 
 impl RecordingSink {
     pub fn new(ready: bool) -> Self {
-        Self { ready: AtomicBool::new(ready), ..Self::default() }
+        Self {
+            ready: AtomicBool::new(ready),
+            ..Self::default()
+        }
     }
 
     pub fn frame_count(&self) -> usize {
-        self.frames.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len()
+        self.frames
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len()
     }
 
     pub fn end_count(&self) -> usize {
@@ -59,7 +65,10 @@ impl RecordingSink {
 
     /// When each frame arrived, relative to the first one.
     pub fn arrival_times(&self) -> Vec<std::time::Duration> {
-        let frames = self.frames.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let frames = self
+            .frames
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let first = match frames.first() {
             Some((at, _)) => *at,
             None => return Vec::new(),
@@ -68,7 +77,13 @@ impl RecordingSink {
     }
 
     pub fn max_frame_size(&self) -> usize {
-        self.frames.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().map(|(_, frame)| frame.len()).max().unwrap_or(0)
+        self.frames
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .map(|(_, frame)| frame.len())
+            .max()
+            .unwrap_or(0)
     }
 
     pub fn set_ready(&self, ready: bool) {
@@ -78,7 +93,10 @@ impl RecordingSink {
 
 impl VoiceSink for RecordingSink {
     fn send_frame(&self, frame: Vec<u8>) {
-        self.frames.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push((std::time::Instant::now(), frame));
+        self.frames
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((std::time::Instant::now(), frame));
     }
 
     fn end_transmission(&self) {

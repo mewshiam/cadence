@@ -13,7 +13,10 @@ impl Storage {
     // ----- radio -----------------------------------------------------------
 
     pub async fn radio_stations(&self) -> Result<Vec<RadioStation>> {
-        let rows = sqlx::query("SELECT * FROM radio_stations ORDER BY sort, name").fetch_all(&self.pool).await.map_err(map_sql)?;
+        let rows = sqlx::query("SELECT * FROM radio_stations ORDER BY sort, name")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sql)?;
         rows.iter()
             .map(|row| {
                 let added: Option<String> = row.try_get("added_at").map_err(map_sql)?;
@@ -30,14 +33,26 @@ impl Storage {
     }
 
     pub async fn radio_station(&self, id: &str) -> Result<RadioStation> {
-        self.radio_stations().await?.into_iter().find(|s| s.id == id).ok_or_else(|| Error::NotFound(format!("radio station {id}")))
+        self.radio_stations()
+            .await?
+            .into_iter()
+            .find(|s| s.id == id)
+            .ok_or_else(|| Error::NotFound(format!("radio station {id}")))
     }
 
     pub async fn radio_save(&self, station: &RadioStation) -> Result<()> {
-        if station.name.trim().is_empty() || !(station.url.starts_with("http://") || station.url.starts_with("https://")) {
-            return Err(Error::InvalidInput("a radio station needs a name and an http(s) stream URL".into()));
+        if station.name.trim().is_empty()
+            || !(station.url.starts_with("http://") || station.url.starts_with("https://"))
+        {
+            return Err(Error::InvalidInput(
+                "a radio station needs a name and an http(s) stream URL".into(),
+            ));
         }
-        let existing = sqlx::query("SELECT id FROM radio_stations WHERE id = ?1").bind(&station.id).fetch_optional(&self.pool).await.map_err(map_sql)?;
+        let existing = sqlx::query("SELECT id FROM radio_stations WHERE id = ?1")
+            .bind(&station.id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_sql)?;
         if existing.is_some() {
             sqlx::query("UPDATE radio_stations SET name = ?2, url = ?3, genre = ?4, notes = ?5 WHERE id = ?1")
                 .bind(&station.id)
@@ -49,7 +64,11 @@ impl Storage {
                 .await
                 .map_err(map_sql)?;
         } else {
-            let sort: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(sort), 0) + 1 FROM radio_stations").fetch_one(&self.pool).await.map_err(map_sql)?;
+            let sort: i64 =
+                sqlx::query_scalar("SELECT COALESCE(MAX(sort), 0) + 1 FROM radio_stations")
+                    .fetch_one(&self.pool)
+                    .await
+                    .map_err(map_sql)?;
             sqlx::query("INSERT INTO radio_stations (id, name, url, genre, notes, sort, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
                 .bind(&station.id)
                 .bind(&station.name)
@@ -66,7 +85,11 @@ impl Storage {
     }
 
     pub async fn radio_delete(&self, id: &str) -> Result<()> {
-        sqlx::query("DELETE FROM radio_stations WHERE id = ?1").bind(id).execute(&self.pool).await.map_err(map_sql)?;
+        sqlx::query("DELETE FROM radio_stations WHERE id = ?1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sql)?;
         Ok(())
     }
 
@@ -74,7 +97,13 @@ impl Storage {
 
     async fn playlist_row(&self, row: &sqlx::sqlite::SqliteRow) -> Result<Playlist> {
         let id: i64 = row.try_get("id").map_err(map_sql)?;
-        let track_rows = sqlx::query("SELECT track_json FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position").bind(id).fetch_all(&self.pool).await.map_err(map_sql)?;
+        let track_rows = sqlx::query(
+            "SELECT track_json FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position",
+        )
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sql)?;
         let mut tracks = Vec::with_capacity(track_rows.len());
         for tr in &track_rows {
             let json: String = tr.try_get("track_json").map_err(map_sql)?;
@@ -95,7 +124,10 @@ impl Storage {
         let rows = if let Some(user) = user {
             sqlx::query("SELECT * FROM playlists WHERE owner IS NULL OR owner = ?1 COLLATE NOCASE ORDER BY name").bind(user).fetch_all(&self.pool).await.map_err(map_sql)?
         } else {
-            sqlx::query("SELECT * FROM playlists ORDER BY name").fetch_all(&self.pool).await.map_err(map_sql)?
+            sqlx::query("SELECT * FROM playlists ORDER BY name")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(map_sql)?
         };
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -105,7 +137,11 @@ impl Storage {
     }
 
     pub async fn playlist(&self, id: i64) -> Result<Playlist> {
-        let row = sqlx::query("SELECT * FROM playlists WHERE id = ?1").bind(id).fetch_optional(&self.pool).await.map_err(map_sql)?;
+        let row = sqlx::query("SELECT * FROM playlists WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_sql)?;
         match row {
             Some(row) => self.playlist_row(&row).await,
             None => Err(Error::NotFound(format!("playlist {id}"))),
@@ -115,26 +151,41 @@ impl Storage {
     /// `true` when `user` may modify the playlist (owner or administrator-managed with permission).
     pub async fn playlist_owned_by(&self, id: i64, user: &str) -> Result<bool> {
         let playlist = self.playlist(id).await?;
-        Ok(playlist.owner.as_deref().map(|o| o.eq_ignore_ascii_case(user)).unwrap_or(true))
+        Ok(playlist
+            .owner
+            .as_deref()
+            .map(|o| o.eq_ignore_ascii_case(user))
+            .unwrap_or(true))
     }
 
     /// Create a playlist; returns its id.
-    pub async fn playlist_create(&self, name: &str, owner: Option<&str>, tracks: &[Track]) -> Result<i64> {
+    pub async fn playlist_create(
+        &self,
+        name: &str,
+        owner: Option<&str>,
+        tracks: &[Track],
+    ) -> Result<i64> {
         let name = name.trim();
         if name.is_empty() || name.len() > 100 {
-            return Err(Error::InvalidInput("playlist name must be 1-100 characters".into()));
+            return Err(Error::InvalidInput(
+                "playlist name must be 1-100 characters".into(),
+            ));
         }
         let now = now_rfc3339();
-        let rec = sqlx::query("INSERT INTO playlists (name, owner, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)")
-            .bind(name)
-            .bind(owner)
-            .bind(&now)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| match e {
-                sqlx::Error::Database(db) if db.is_unique_violation() => Error::Conflict(format!("a playlist named `{name}` already exists")),
-                other => map_sql(other),
-            })?;
+        let rec = sqlx::query(
+            "INSERT INTO playlists (name, owner, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
+        )
+        .bind(name)
+        .bind(owner)
+        .bind(&now)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| match e {
+            sqlx::Error::Database(db) if db.is_unique_violation() => {
+                Error::Conflict(format!("a playlist named `{name}` already exists"))
+            }
+            other => map_sql(other),
+        })?;
         let id = rec.last_insert_rowid();
         self.playlist_replace_tracks(id, tracks).await?;
         Ok(id)
@@ -143,20 +194,36 @@ impl Storage {
     pub async fn playlist_rename(&self, id: i64, name: &str) -> Result<()> {
         let name = name.trim();
         if name.is_empty() {
-            return Err(Error::InvalidInput("playlist name must not be empty".into()));
+            return Err(Error::InvalidInput(
+                "playlist name must not be empty".into(),
+            ));
         }
-        sqlx::query("UPDATE playlists SET name = ?2, updated_at = ?3 WHERE id = ?1").bind(id).bind(name).bind(now_rfc3339()).execute(&self.pool).await.map_err(map_sql)?;
+        sqlx::query("UPDATE playlists SET name = ?2, updated_at = ?3 WHERE id = ?1")
+            .bind(id)
+            .bind(name)
+            .bind(now_rfc3339())
+            .execute(&self.pool)
+            .await
+            .map_err(map_sql)?;
         Ok(())
     }
 
     pub async fn playlist_delete(&self, id: i64) -> Result<()> {
-        sqlx::query("DELETE FROM playlists WHERE id = ?1").bind(id).execute(&self.pool).await.map_err(map_sql)?;
+        sqlx::query("DELETE FROM playlists WHERE id = ?1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sql)?;
         Ok(())
     }
 
     pub async fn playlist_replace_tracks(&self, id: i64, tracks: &[Track]) -> Result<()> {
         let mut tx = self.pool.begin().await.map_err(map_sql)?;
-        sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id = ?1").bind(id).execute(&mut *tx).await.map_err(map_sql)?;
+        sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sql)?;
         for (index, track) in tracks.iter().enumerate() {
             sqlx::query("INSERT INTO playlist_tracks (playlist_id, position, track_json) VALUES (?1, ?2, ?3)")
                 .bind(id)
@@ -166,7 +233,12 @@ impl Storage {
                 .await
                 .map_err(map_sql)?;
         }
-        sqlx::query("UPDATE playlists SET updated_at = ?2 WHERE id = ?1").bind(id).bind(now_rfc3339()).execute(&mut *tx).await.map_err(map_sql)?;
+        sqlx::query("UPDATE playlists SET updated_at = ?2 WHERE id = ?1")
+            .bind(id)
+            .bind(now_rfc3339())
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sql)?;
         tx.commit().await.map_err(map_sql)
     }
 
@@ -182,7 +254,10 @@ impl Storage {
     // ----- soundboard ------------------------------------------------------
 
     pub async fn sound_clips(&self) -> Result<Vec<SoundClip>> {
-        let rows = sqlx::query("SELECT * FROM sound_clips ORDER BY category, name").fetch_all(&self.pool).await.map_err(map_sql)?;
+        let rows = sqlx::query("SELECT * FROM sound_clips ORDER BY category, name")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sql)?;
         rows.iter()
             .map(|row| {
                 let volume: i64 = row.try_get("volume").map_err(map_sql)?;
@@ -200,12 +275,20 @@ impl Storage {
     }
 
     pub async fn sound_clip(&self, id: &str) -> Result<SoundClip> {
-        self.sound_clips().await?.into_iter().find(|c| c.id == id).ok_or_else(|| Error::NotFound(format!("sound clip {id}")))
+        self.sound_clips()
+            .await?
+            .into_iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| Error::NotFound(format!("sound clip {id}")))
     }
 
     pub async fn sound_clip_save(&self, clip: &SoundClip) -> Result<()> {
         let volume = clip.volume.clamp(0, 150) as i64;
-        let existing = sqlx::query("SELECT id FROM sound_clips WHERE id = ?1").bind(&clip.id).fetch_optional(&self.pool).await.map_err(map_sql)?;
+        let existing = sqlx::query("SELECT id FROM sound_clips WHERE id = ?1")
+            .bind(&clip.id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_sql)?;
         if existing.is_some() {
             sqlx::query("UPDATE sound_clips SET name = ?2, category = ?3, volume = ?4, duration_ms = ?5 WHERE id = ?1")
                 .bind(&clip.id)
@@ -234,7 +317,11 @@ impl Storage {
 
     pub async fn sound_clip_delete(&self, id: &str) -> Result<SoundClip> {
         let clip = self.sound_clip(id).await?;
-        sqlx::query("DELETE FROM sound_clips WHERE id = ?1").bind(id).execute(&self.pool).await.map_err(map_sql)?;
+        sqlx::query("DELETE FROM sound_clips WHERE id = ?1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sql)?;
         Ok(clip)
     }
 }
@@ -286,17 +373,29 @@ mod tests {
     #[tokio::test]
     async fn playlists_crud_and_visibility() {
         let storage = Storage::open_in_memory().await.unwrap();
-        let mine = storage.playlist_create("Mine", Some("alice"), &[track("1"), track("2")]).await.unwrap();
+        let mine = storage
+            .playlist_create("Mine", Some("alice"), &[track("1"), track("2")])
+            .await
+            .unwrap();
         let shared = storage.playlist_create("Shared", None, &[]).await.unwrap();
-        let theirs = storage.playlist_create("Theirs", Some("bob"), &[track("9")]).await.unwrap();
-        assert!(storage.playlist_create("Mine", Some("alice"), &[]).await.is_err());
+        let theirs = storage
+            .playlist_create("Theirs", Some("bob"), &[track("9")])
+            .await
+            .unwrap();
+        assert!(storage
+            .playlist_create("Mine", Some("alice"), &[])
+            .await
+            .is_err());
 
         let visible = storage.playlists(Some("alice")).await.unwrap();
         let names: Vec<String> = visible.iter().map(|p| p.name.clone()).collect();
         assert_eq!(names, vec!["Mine", "Shared"]);
         assert_eq!(storage.playlists(None).await.unwrap().len(), 3);
 
-        storage.playlist_add_tracks(mine, &[track("3")]).await.unwrap();
+        storage
+            .playlist_add_tracks(mine, &[track("3")])
+            .await
+            .unwrap();
         assert_eq!(storage.playlist(mine).await.unwrap().tracks.len(), 3);
         storage.playlist_rename(mine, "Our mix").await.unwrap();
         assert_eq!(storage.playlist(mine).await.unwrap().name, "Our mix");
@@ -308,7 +407,12 @@ mod tests {
         storage.playlist_delete(mine).await.unwrap();
         assert!(storage.playlist(mine).await.is_err());
         // cascade removed the tracks
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id = ?1").bind(mine).fetch_one(storage.pool()).await.unwrap();
+        let count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id = ?1")
+                .bind(mine)
+                .fetch_one(storage.pool())
+                .await
+                .unwrap();
         assert_eq!(count, 0);
     }
 

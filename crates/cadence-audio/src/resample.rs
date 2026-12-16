@@ -22,18 +22,29 @@ pub struct Resampler {
 impl Resampler {
     pub fn new(input_rate: u32, input_channels: usize) -> Result<Self> {
         if input_rate == 0 || !(1..=8).contains(&input_channels) {
-            return Err(Error::Audio(format!("unsupported audio format: {input_rate} Hz, {input_channels} channels")));
+            return Err(Error::Audio(format!(
+                "unsupported audio format: {input_rate} Hz, {input_channels} channels"
+            )));
         }
         let inner = if input_rate == SAMPLE_RATE {
             None
         } else {
             // 960 input frames per chunk is the smallest size that every common rate divides.
-            let resampler = FftFixedInOut::<f32>::new(input_rate as usize, SAMPLE_RATE as usize, 960, CHANNELS)
-                .map_err(|e| Error::Audio(format!("cannot resample from {input_rate} Hz: {e}")))?;
+            let resampler =
+                FftFixedInOut::<f32>::new(input_rate as usize, SAMPLE_RATE as usize, 960, CHANNELS)
+                    .map_err(|e| {
+                        Error::Audio(format!("cannot resample from {input_rate} Hz: {e}"))
+                    })?;
             Some(resampler)
         };
         let input_frames_next = inner.as_ref().map(|r| r.input_frames_next()).unwrap_or(0);
-        Ok(Self { inner, input_rate, input_channels, pending: Vec::new(), input_frames_next })
+        Ok(Self {
+            inner,
+            input_rate,
+            input_channels,
+            pending: Vec::new(),
+            input_frames_next,
+        })
     }
 
     pub fn input_rate(&self) -> u32 {
@@ -51,7 +62,9 @@ impl Resampler {
     /// Feed interleaved samples; returns whatever complete output chunks are available.
     pub fn push(&mut self, interleaved: &[f32]) -> Vec<f32> {
         match self.input_channels {
-            1 => self.pending.extend(interleaved.iter().flat_map(|s| [*s, *s])),
+            1 => self
+                .pending
+                .extend(interleaved.iter().flat_map(|s| [*s, *s])),
             2 => self.pending.extend_from_slice(interleaved),
             _ => {
                 // keep the first two channels of multichannel audio
@@ -60,7 +73,8 @@ impl Resampler {
                 }
             }
         }
-        self.pending.truncate(self.pending.len() - self.pending.len() % CHANNELS);
+        self.pending
+            .truncate(self.pending.len() - self.pending.len() % CHANNELS);
         let Some(inner) = self.inner.as_mut() else {
             return std::mem::take(&mut self.pending);
         };
@@ -70,7 +84,9 @@ impl Resampler {
             let chunk: Vec<f32> = self.pending.drain(..chunk_frames * CHANNELS).collect();
             let left: Vec<f32> = chunk.iter().step_by(2).copied().collect();
             let right: Vec<f32> = chunk.iter().skip(1).step_by(2).copied().collect();
-            let resampled = inner.process(&[left.as_slice(), right.as_slice()], None).unwrap_or_default();
+            let resampled = inner
+                .process(&[left.as_slice(), right.as_slice()], None)
+                .unwrap_or_default();
             for n in 0..resampled[0].len() {
                 out.push(resampled[0][n]);
                 out.push(resampled.get(1).map(|r| r[n]).unwrap_or(resampled[0][n]));
@@ -104,14 +120,23 @@ mod tests {
         let mut resampler = Resampler::new(44_100, 2).unwrap();
         let seconds = 2.0;
         let frames = (44_100.0 * seconds) as usize;
-        let input: Vec<f32> = (0..frames).flat_map(|i| {
-            let t = i as f32 / 44_100.0;
-            [(t * 440.0 * std::f32::consts::TAU).sin() * 0.5, (t * 880.0 * std::f32::consts::TAU).sin() * 0.5]
-        }).collect();
+        let input: Vec<f32> = (0..frames)
+            .flat_map(|i| {
+                let t = i as f32 / 44_100.0;
+                [
+                    (t * 440.0 * std::f32::consts::TAU).sin() * 0.5,
+                    (t * 880.0 * std::f32::consts::TAU).sin() * 0.5,
+                ]
+            })
+            .collect();
         let mut out = resampler.push(&input);
         out.extend(resampler.flush());
         let expected = (frames as f64 * 48_000.0 / 44_100.0) as usize;
-        assert!((out.len() / 2) as i64 >= expected as i64 - 1, "got {} frames, expected about {expected}", out.len() / 2);
+        assert!(
+            (out.len() / 2) as i64 >= expected as i64 - 1,
+            "got {} frames, expected about {expected}",
+            out.len() / 2
+        );
         // RMS of a 0.5 amplitude sine is ~0.354; resampling must preserve it.
         let rms = (out.iter().map(|s| s * s).sum::<f32>() / out.len() as f32).sqrt();
         assert!((rms - 0.3535).abs() < 0.02, "rms {rms}");

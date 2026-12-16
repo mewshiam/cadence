@@ -12,7 +12,7 @@
 
 use std::sync::OnceLock;
 
-use boa_engine::{Context, JsValue, Source, js_string};
+use boa_engine::{js_string, Context, JsValue, Source};
 use regex::Regex;
 
 /// The player script, with the two challenge functions when it contains them.
@@ -49,8 +49,15 @@ fn n_call_pattern() -> &'static Regex {
 fn functions(js: &str) -> Vec<(Option<String>, String, String)> {
     let mut found = Vec::new();
     for captures in function_pattern().captures_iter(js) {
-        let name = captures.get(1).or_else(|| captures.get(2)).or_else(|| captures.get(3)).map(|m| m.as_str().to_string());
-        let parameters = captures.get(4).map(|m| m.as_str().to_string()).unwrap_or_default();
+        let name = captures
+            .get(1)
+            .or_else(|| captures.get(2))
+            .or_else(|| captures.get(3))
+            .map(|m| m.as_str().to_string());
+        let parameters = captures
+            .get(4)
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
         let body_start = captures.get(0).unwrap().end();
         if let Some(body) = balanced_block(js, body_start) {
             found.push((name, parameters, body));
@@ -96,7 +103,13 @@ fn balanced_block(js: &str, start: usize) -> Option<String> {
 
 /// Names of the player's own objects a function body calls methods on.
 fn helper_objects(body: &str, parameters: &str) -> Vec<String> {
-    let skip: Vec<&str> = parameters.split(',').chain(["Math", "String", "Array", "Object", "Number", "JSON", "Date", "RegExp"]).map(str::trim).collect();
+    let skip: Vec<&str> = parameters
+        .split(',')
+        .chain([
+            "Math", "String", "Array", "Object", "Number", "JSON", "Date", "RegExp",
+        ])
+        .map(str::trim)
+        .collect();
     let mut names = Vec::new();
     for captures in object_call_pattern().captures_iter(body) {
         let name = &captures["object"];
@@ -115,7 +128,11 @@ fn literal(name: &str) -> String {
 
 /// The definition `NAME = {...}` of an object, braces included.
 fn object_definition(js: &str, name: &str) -> Option<String> {
-    let pattern = Regex::new(&format!(r#"(?:^|[^\w$.]){name}\s*=\s*\{{"#, name = literal(name))).ok()?;
+    let pattern = Regex::new(&format!(
+        r#"(?:^|[^\w$.]){name}\s*=\s*\{{"#,
+        name = literal(name)
+    ))
+    .ok()?;
     let hits: Vec<_> = pattern.find_iter(js).collect();
     // The object with the methods is the definition that contains `function(`.
     for hit in hits.iter().rev() {
@@ -146,13 +163,20 @@ fn program(js: &str, body: &str, parameters: &str, global_name: &str) -> Option<
             }
         }
         // A receiver the function builds itself (`c = []`, `c = new Map`) is a local, not a helper.
-        let local = Regex::new(&format!(r#"(?:^|[^\w$.])(?:var\s+|let\s+|const\s+)?{}\s*=\s*(?:\[|"|'|new\s)"#, literal(&object))).ok()?.is_match(body);
+        let local = Regex::new(&format!(
+            r#"(?:^|[^\w$.])(?:var\s+|let\s+|const\s+)?{}\s*=\s*(?:\[|"|'|new\s)"#,
+            literal(&object)
+        ))
+        .ok()?
+        .is_match(body);
         if definition.is_none() && !local {
             return None;
         }
         parts.extend(definition);
     }
-    parts.push(format!("var {global_name} = function({parameters}){{{body}}};"));
+    parts.push(format!(
+        "var {global_name} = function({parameters}){{{body}}};"
+    ));
     Some(parts.join("\n"))
 }
 
@@ -161,17 +185,26 @@ fn program(js: &str, body: &str, parameters: &str, global_name: &str) -> Option<
 pub fn signature_program(js: &str) -> Option<String> {
     let (_, parameters, body) = functions(js).into_iter().find(|(_, parameters, body)| {
         let parameter = parameters.split(',').next().unwrap_or("").trim();
-        !parameter.is_empty() && body.contains(&format!("{parameter}={parameter}.split(\"\")")) && body.contains(&format!("return {parameter}.join(\"\")"))
+        !parameter.is_empty()
+            && body.contains(&format!("{parameter}={parameter}.split(\"\")"))
+            && body.contains(&format!("return {parameter}.join(\"\")"))
     })?;
     program(js, &body, &parameters, "__signature")
 }
 
 /// The n-transform function: the one the player passes the `n` value through.
 pub fn n_program(js: &str) -> Option<String> {
-    let candidates: Vec<String> = n_call_pattern().captures_iter(js).filter_map(|c| c.get(1).map(|m| m.as_str().to_string())).collect();
+    let candidates: Vec<String> = n_call_pattern()
+        .captures_iter(js)
+        .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
+        .collect();
     let all = functions(js);
     for name in candidates {
-        if let Some((_, parameters, body)) = all.iter().find(|(function, _, body)| function.as_deref() == Some(name.as_str()) && body.contains(".split(\"\")") && body.contains(".join(\"\")")) {
+        if let Some((_, parameters, body)) = all.iter().find(|(function, _, body)| {
+            function.as_deref() == Some(name.as_str())
+                && body.contains(".split(\"\")")
+                && body.contains(".join(\"\")")
+        }) {
             return program(js, body, parameters, "__n");
         }
     }
@@ -180,7 +213,11 @@ pub fn n_program(js: &str) -> Option<String> {
 
 /// Read `url`, `sp` and `s` out of a `signatureCipher` value.
 pub fn parse_cipher(value: &str) -> Option<Cipher> {
-    let mut cipher = Cipher { url: String::new(), sp: String::new(), s: String::new() };
+    let mut cipher = Cipher {
+        url: String::new(),
+        sp: String::new(),
+        s: String::new(),
+    };
     for (key, value) in url::form_urlencoded::parse(value.as_bytes()) {
         match key.as_ref() {
             "url" => cipher.url = value.into_owned(),
@@ -212,7 +249,9 @@ impl Solver {
         }
         let mut context = Context::default();
         // A broken extraction must not hang the bot: bounded loops, bounded recursion.
-        context.runtime_limits_mut().set_loop_iteration_limit(1_000_000);
+        context
+            .runtime_limits_mut()
+            .set_loop_iteration_limit(1_000_000);
         context.runtime_limits_mut().set_recursion_limit(64);
         context.eval(Source::from_bytes(source.as_bytes())).ok()?;
         Some(Self { context })
@@ -220,18 +259,39 @@ impl Solver {
 
     /// Whether the script holds a signature function.
     pub fn has_signature(&mut self) -> bool {
-        self.context.global_object().has_property(js_string!("__signature"), &mut self.context).unwrap_or(false)
+        self.context
+            .global_object()
+            .has_property(js_string!("__signature"), &mut self.context)
+            .unwrap_or(false)
     }
 
     /// Whether the script holds an n-transform function.
     pub fn has_n(&mut self) -> bool {
-        self.context.global_object().has_property(js_string!("__n"), &mut self.context).unwrap_or(false)
+        self.context
+            .global_object()
+            .has_property(js_string!("__n"), &mut self.context)
+            .unwrap_or(false)
     }
 
     fn run(&mut self, name: &str, argument: &str) -> Option<String> {
-        let function = self.context.global_object().get(js_string!(name), &mut self.context).ok()?.as_callable()?.clone();
-        let result = function.call(&JsValue::undefined(), &[JsValue::from(js_string!(argument))], &mut self.context).ok()?;
-        result.to_string(&mut self.context).ok().map(|s| s.to_std_string_escaped())
+        let function = self
+            .context
+            .global_object()
+            .get(js_string!(name), &mut self.context)
+            .ok()?
+            .as_callable()?
+            .clone();
+        let result = function
+            .call(
+                &JsValue::undefined(),
+                &[JsValue::from(js_string!(argument))],
+                &mut self.context,
+            )
+            .ok()?;
+        result
+            .to_string(&mut self.context)
+            .ok()
+            .map(|s| s.to_std_string_escaped())
     }
 
     /// Decode a `signatureCipher` signature.
@@ -264,8 +324,14 @@ Iza=function(a){a=a.split("");var b=a.length,c=[],d=0,e=0,f;for(;e<b;){f=a[e];c[
     fn the_signature_function_is_cut_out_with_its_helper() {
         let program = signature_program(PLAYER).expect("signature function");
         assert!(program.contains("ku = {"), "{program}");
-        assert!(program.contains("var __signature = function(a){a=a.split(\"\");var b=ku;"), "{program}");
-        assert!(!program.contains("var __signature = function(a){return a.split"), "a string joiner is not the signature function");
+        assert!(
+            program.contains("var __signature = function(a){a=a.split(\"\");var b=ku;"),
+            "{program}"
+        );
+        assert!(
+            !program.contains("var __signature = function(a){return a.split"),
+            "a string joiner is not the signature function"
+        );
     }
 
     #[test]
@@ -300,7 +366,9 @@ Iza=function(a){a=a.split("");var b=a.length,c=[],d=0,e=0,f;for(;e<b;){f=a[e];c[
 
     #[test]
     fn cipher_values_are_split_into_their_parts() {
-        let cipher = parse_cipher("s=Qz%3Fu%26s%3D&sp=sig&url=https%3A%2F%2Fexample.com%2Fv%3Fa%3D1").unwrap();
+        let cipher =
+            parse_cipher("s=Qz%3Fu%26s%3D&sp=sig&url=https%3A%2F%2Fexample.com%2Fv%3Fa%3D1")
+                .unwrap();
         assert_eq!(cipher.s, "Qz?u&s=");
         assert_eq!(cipher.sp, "sig");
         assert_eq!(cipher.url, "https://example.com/v?a=1");

@@ -102,8 +102,16 @@ impl LogCategory {
             LogCategory::Security => "security",
         }
     }
+}
 
-    pub fn from_str(s: &str) -> Option<LogCategory> {
-        LogCategory::ALL.iter().copied().find(|c| c.as_str() == s)
+impl std::str::FromStr for LogCategory {
+    type Err = ();
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        LogCategory::ALL
+            .iter()
+            .copied()
+            .find(|c| c.as_str() == s)
+            .ok_or(())
     }
 }

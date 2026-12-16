@@ -6,13 +6,19 @@
 
 use std::time::Duration;
 
-use cadence_ts3::{BotEvent, EngineCommand, TsEngine};
 use cadence_core::TsSettings;
 use cadence_ts3::engine::MessageKind;
+use cadence_ts3::{BotEvent, EngineCommand, TsEngine};
 use tokio::sync::broadcast::Receiver;
 
 fn init_tracing() {
-    let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"))).with_test_writer().try_init();
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_test_writer()
+        .try_init();
 }
 
 fn server() -> Option<String> {
@@ -24,7 +30,11 @@ fn settings(address: &str) -> TsSettings {
     TsSettings {
         enabled: true,
         host: address.split(':').next().unwrap_or("127.0.0.1").to_string(),
-        port: address.rsplit(':').next().and_then(|port| port.parse().ok()).unwrap_or(9987),
+        port: address
+            .rsplit(':')
+            .next()
+            .and_then(|port| port.parse().ok())
+            .unwrap_or(9987),
         nickname: "Cadence Test".to_string(),
         connect_timeout_seconds: 10,
         reconnect_min_seconds: 1,
@@ -74,7 +84,10 @@ async fn the_bot_connects_chats_and_rejoins_after_a_kick() {
     // Connect, join the default channel and see ourselves in the client list. The channel
     // list arrives right after the handshake, so the status watch is polled for it.
     let connected = expect_event(&mut events, "connected").await;
-    assert!(matches!(connected, BotEvent::Connected { .. }), "expected Connected, got {connected:?}");
+    assert!(
+        matches!(connected, BotEvent::Connected { .. }),
+        "expected Connected, got {connected:?}"
+    );
     let status = engine.watch();
     let mut status = status;
     let deadline = tokio::time::sleep(Duration::from_secs(20));
@@ -91,17 +104,31 @@ async fn the_bot_connects_chats_and_rejoins_after_a_kick() {
     // The status lists the clients of the whole server, including the ServerQuery
     // connection this test suite itself uses; the bot itself must be among them.
     let clients = engine.status().clients.clone();
-    assert!(clients.iter().any(|client| client.name == "Cadence Test"), "the bot is in the client list: {clients:?}");
+    assert!(
+        clients.iter().any(|client| client.name == "Cadence Test"),
+        "the bot is in the client list: {clients:?}"
+    );
 
     // Chat goes to the channel and the engine stays connected.
     engine.say("hello from cadence").await;
     engine
-        .send(EngineCommand::SendMessage { target: MessageKind::Server, text: "server hello".to_string() })
+        .send(EngineCommand::SendMessage {
+            target: MessageKind::Server,
+            text: "server hello".to_string(),
+        })
         .await
         .expect("the server message is accepted");
-    engine.send(EngineCommand::SetDescription { description: "playing nothing".to_string() }).await.expect("the description is accepted");
+    engine
+        .send(EngineCommand::SetDescription {
+            description: "playing nothing".to_string(),
+        })
+        .await
+        .expect("the description is accepted");
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(engine.status().can_send_audio, "the server lets the bot talk");
+    assert!(
+        engine.status().can_send_audio,
+        "the server lets the bot talk"
+    );
 
     // Voice: one second of Opus frames from the built-in sender.
     for _ in 0..50 {
@@ -111,14 +138,26 @@ async fn the_bot_connects_chats_and_rejoins_after_a_kick() {
             .expect("the voice packet is accepted");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    engine.send(EngineCommand::EndVoice).await.expect("the end of the transmission is accepted");
+    engine
+        .send(EngineCommand::EndVoice)
+        .await
+        .expect("the end of the transmission is accepted");
 
     // Reconfigure (same settings) disconnects and connects again.
-    engine.send(EngineCommand::Reconfigure(Box::new(settings(&address)))).await.expect("reconfigure is accepted");
+    engine
+        .send(EngineCommand::Reconfigure(Box::new(settings(&address))))
+        .await
+        .expect("reconfigure is accepted");
     let second = expect_event(&mut events, "connected").await;
-    assert!(matches!(second, BotEvent::Connected { .. }), "the engine connects again: {second:?}");
+    assert!(
+        matches!(second, BotEvent::Connected { .. }),
+        "the engine connects again: {second:?}"
+    );
 
-    engine.send(EngineCommand::Disconnect).await.expect("disconnect is accepted");
+    engine
+        .send(EngineCommand::Disconnect)
+        .await
+        .expect("disconnect is accepted");
     tokio::time::sleep(Duration::from_millis(500)).await;
     drop(engine);
     let _ = tokio::time::timeout(Duration::from_secs(10), task).await;

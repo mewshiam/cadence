@@ -16,7 +16,13 @@ use url::Url;
 
 /// Hosts that never name a public server.
 const BLOCKED_HOSTNAMES: [&str; 3] = ["localhost", "ip6-localhost", "ip6-loopback"];
-const BLOCKED_SUFFIXES: [&str; 5] = [".localhost", ".local", ".internal", ".home.arpa", ".localdomain"];
+const BLOCKED_SUFFIXES: [&str; 5] = [
+    ".localhost",
+    ".local",
+    ".internal",
+    ".home.arpa",
+    ".localdomain",
+];
 
 /// `true` when the address can only belong to a local or otherwise non-public network.
 pub fn is_private_ip(ip: &IpAddr) -> bool {
@@ -32,7 +38,11 @@ pub fn is_private_ip(ip: &IpAddr) -> bool {
                     return is_private_v4(embedded) || v6.is_loopback() || v6.is_unspecified();
                 }
             }
-            v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || v6.segments()[0] & 0xfe00 == 0xfc00 || v6.segments()[0] & 0xffc0 == 0xfe80
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || v6.segments()[0] & 0xfe00 == 0xfc00
+                || v6.segments()[0] & 0xffc0 == 0xfe80
         }
     }
 }
@@ -55,18 +65,29 @@ fn is_private_v4(v4: Ipv4Addr) -> bool {
 /// Check a URL without DNS resolution (used for redirects, which are checked synchronously).
 pub fn check_url_literal(url: &Url) -> Result<()> {
     if !matches!(url.scheme(), "http" | "https") {
-        return Err(Error::InvalidInput(format!("only http and https URLs are allowed, not {}", url.scheme())));
+        return Err(Error::InvalidInput(format!(
+            "only http and https URLs are allowed, not {}",
+            url.scheme()
+        )));
     }
-    let host = url.host_str().ok_or_else(|| Error::InvalidInput("URL has no host".into()))?;
+    let host = url
+        .host_str()
+        .ok_or_else(|| Error::InvalidInput("URL has no host".into()))?;
     if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
         if is_private_ip(&ip) {
-            return Err(Error::InvalidInput(format!("{ip} is a private address and cannot be requested")));
+            return Err(Error::InvalidInput(format!(
+                "{ip} is a private address and cannot be requested"
+            )));
         }
         return Ok(());
     }
     let host = host.to_ascii_lowercase();
-    if BLOCKED_HOSTNAMES.contains(&host.as_str()) || BLOCKED_SUFFIXES.iter().any(|s| host.ends_with(s)) {
-        return Err(Error::InvalidInput(format!("`{host}` is a local host name and cannot be requested")));
+    if BLOCKED_HOSTNAMES.contains(&host.as_str())
+        || BLOCKED_SUFFIXES.iter().any(|s| host.ends_with(s))
+    {
+        return Err(Error::InvalidInput(format!(
+            "`{host}` is a local host name and cannot be requested"
+        )));
     }
     Ok(())
 }
@@ -78,7 +99,9 @@ pub fn check_url_literal(url: &Url) -> Result<()> {
 /// Names that do resolve locally must still point at public addresses.
 pub async fn check_url(url: &Url, remote_dns: bool) -> Result<()> {
     check_url_literal(url)?;
-    let host = url.host_str().ok_or_else(|| Error::InvalidInput("URL has no host".into()))?;
+    let host = url
+        .host_str()
+        .ok_or_else(|| Error::InvalidInput("URL has no host".into()))?;
     if host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok() {
         return Ok(());
     }
@@ -96,7 +119,10 @@ pub async fn check_url(url: &Url, remote_dns: bool) -> Result<()> {
     };
     for address in addresses {
         if is_private_ip(&address.ip()) {
-            return Err(Error::InvalidInput(format!("`{host}` resolves to the private address {} and cannot be requested", address.ip())));
+            return Err(Error::InvalidInput(format!(
+                "`{host}` resolves to the private address {} and cannot be requested",
+                address.ip()
+            )));
         }
     }
     Ok(())
@@ -104,7 +130,8 @@ pub async fn check_url(url: &Url, remote_dns: bool) -> Result<()> {
 
 /// Convenience wrapper that parses and checks a URL string.
 pub async fn parse_and_check(url: &str, remote_dns: bool) -> Result<Url> {
-    let parsed = Url::parse(url.trim()).map_err(|e| Error::InvalidInput(format!("invalid URL `{url}`: {e}")))?;
+    let parsed = Url::parse(url.trim())
+        .map_err(|e| Error::InvalidInput(format!("invalid URL `{url}`: {e}")))?;
     check_url(&parsed, remote_dns).await?;
     Ok(parsed)
 }
@@ -115,7 +142,19 @@ mod tests {
 
     #[test]
     fn literal_rules() {
-        for ip in ["127.0.0.1", "10.1.2.3", "192.168.1.5", "172.16.0.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "::1", "fe80::1", "fc00::1", "::ffff:127.0.0.1"] {
+        for ip in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "192.168.1.5",
+            "172.16.0.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "100.64.0.1",
+            "::1",
+            "fe80::1",
+            "fc00::1",
+            "::ffff:127.0.0.1",
+        ] {
             let addr: IpAddr = ip.parse().unwrap();
             assert!(is_private_ip(&addr), "{ip} should be private");
         }
@@ -133,9 +172,21 @@ mod tests {
 
     #[tokio::test]
     async fn resolves_host_names() {
-        assert!(check_url(&Url::parse("http://localhost:8080/").unwrap(), false).await.is_err());
-        assert!(check_url(&Url::parse("http://ip6-localhost/").unwrap(), true).await.is_err());
-        assert!(check_url(&Url::parse("http://localhost:8080/").unwrap(), true).await.is_err());
+        assert!(
+            check_url(&Url::parse("http://localhost:8080/").unwrap(), false)
+                .await
+                .is_err()
+        );
+        assert!(
+            check_url(&Url::parse("http://ip6-localhost/").unwrap(), true)
+                .await
+                .is_err()
+        );
+        assert!(
+            check_url(&Url::parse("http://localhost:8080/").unwrap(), true)
+                .await
+                .is_err()
+        );
         let unresolvable = Url::parse("http://does-not-exist.example.invalid/").unwrap();
         assert!(check_url(&unresolvable, false).await.is_err());
         assert!(check_url(&unresolvable, true).await.is_ok());

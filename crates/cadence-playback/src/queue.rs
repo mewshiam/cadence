@@ -27,11 +27,16 @@ pub fn check_add(
     requested_by_name: Option<&str>,
 ) -> std::result::Result<(), QueueError> {
     if settings.max_length > 0 && entries.len() >= settings.max_length {
-        return Err(QueueError::Full { limit: settings.max_length });
+        return Err(QueueError::Full {
+            limit: settings.max_length,
+        });
     }
     if let Some(requester) = requested_by {
         if settings.per_user_limit > 0 {
-            let count = entries.iter().filter(|entry| entry.requested_by.as_deref() == Some(requester)).count();
+            let count = entries
+                .iter()
+                .filter(|entry| entry.requested_by.as_deref() == Some(requester))
+                .count();
             if count >= settings.per_user_limit {
                 return Err(QueueError::UserLimit {
                     name: requested_by_name.unwrap_or(requester).to_string(),
@@ -41,8 +46,14 @@ pub fn check_add(
         }
     }
     if settings.duplicate_detection {
-        if let Some(position) = entries.iter().position(|entry| entry.track.key() == track.key()) {
-            return Err(QueueError::Duplicate { title: track.display_title(), position: position + 1 });
+        if let Some(position) = entries
+            .iter()
+            .position(|entry| entry.track.key() == track.key())
+        {
+            return Err(QueueError::Duplicate {
+                title: track.display_title(),
+                position: position + 1,
+            });
         }
     }
     Ok(())
@@ -84,15 +95,30 @@ impl QueueManager {
     }
 
     /// Append at the end; returns the new position (1-based).
-    pub async fn push(&self, track: &Track, requested_by: Option<&str>, requested_by_name: Option<&str>) -> Result<i64> {
-        let position = self.storage.queue_push(track, requested_by, requested_by_name).await?;
+    pub async fn push(
+        &self,
+        track: &Track,
+        requested_by: Option<&str>,
+        requested_by_name: Option<&str>,
+    ) -> Result<i64> {
+        let position = self
+            .storage
+            .queue_push(track, requested_by, requested_by_name)
+            .await?;
         self.notify();
         Ok(position)
     }
 
     /// Insert in front of the queue.
-    pub async fn push_next(&self, track: &Track, requested_by: Option<&str>, requested_by_name: Option<&str>) -> Result<()> {
-        self.storage.queue_insert_at(1, track, requested_by, requested_by_name).await?;
+    pub async fn push_next(
+        &self,
+        track: &Track,
+        requested_by: Option<&str>,
+        requested_by_name: Option<&str>,
+    ) -> Result<()> {
+        self.storage
+            .queue_insert_at(1, track, requested_by, requested_by_name)
+            .await?;
         self.notify();
         Ok(())
     }
@@ -159,24 +185,71 @@ mod tests {
     }
 
     fn settings(max_length: usize, per_user_limit: usize, duplicates: bool) -> QueueSettings {
-        QueueSettings { max_length, per_user_limit, duplicate_detection: duplicates, ..QueueSettings::default() }
+        QueueSettings {
+            max_length,
+            per_user_limit,
+            duplicate_detection: duplicates,
+            ..QueueSettings::default()
+        }
     }
 
     #[test]
     fn queue_rules_are_enforced() {
-        let entries = vec![entry("a", Some("uid-1")), entry("b", Some("uid-1")), entry("c", Some("uid-2"))];
-        assert_eq!(check_add(&settings(3, 0, false), &entries, &track("d"), Some("uid-3"), None), Err(QueueError::Full { limit: 3 }));
-        assert_eq!(check_add(&settings(10, 2, false), &entries, &track("d"), Some("uid-1"), Some("Ann")), Err(QueueError::UserLimit { name: "Ann".into(), limit: 2 }));
-        assert!(check_add(&settings(10, 2, false), &entries, &track("d"), Some("uid-2"), None).is_ok());
+        let entries = vec![
+            entry("a", Some("uid-1")),
+            entry("b", Some("uid-1")),
+            entry("c", Some("uid-2")),
+        ];
+        assert_eq!(
+            check_add(
+                &settings(3, 0, false),
+                &entries,
+                &track("d"),
+                Some("uid-3"),
+                None
+            ),
+            Err(QueueError::Full { limit: 3 })
+        );
+        assert_eq!(
+            check_add(
+                &settings(10, 2, false),
+                &entries,
+                &track("d"),
+                Some("uid-1"),
+                Some("Ann")
+            ),
+            Err(QueueError::UserLimit {
+                name: "Ann".into(),
+                limit: 2
+            })
+        );
+        assert!(check_add(
+            &settings(10, 2, false),
+            &entries,
+            &track("d"),
+            Some("uid-2"),
+            None
+        )
+        .is_ok());
         assert_eq!(
             check_add(&settings(10, 0, true), &entries, &track("b"), None, None),
-            Err(QueueError::Duplicate { title: "Track b".into(), position: 2 })
+            Err(QueueError::Duplicate {
+                title: "Track b".into(),
+                position: 2
+            })
         );
         assert!(check_add(&settings(10, 0, true), &entries, &track("new"), None, None).is_ok());
         // The bot itself (no requester) is not subject to the per-user limit.
         assert!(check_add(&settings(10, 1, false), &entries, &track("d"), None, None).is_ok());
         // A limit of 0 disables the rule.
-        assert!(check_add(&settings(0, 0, false), &entries, &track("d"), Some("uid-1"), None).is_ok());
+        assert!(check_add(
+            &settings(0, 0, false),
+            &entries,
+            &track("d"),
+            Some("uid-1"),
+            None
+        )
+        .is_ok());
     }
 
     #[tokio::test]
@@ -184,14 +257,32 @@ mod tests {
         let storage = Arc::new(Storage::open_in_memory().await.unwrap());
         let queue = QueueManager::new(storage);
         let mut changes = queue.subscribe();
-        assert_eq!(queue.push(&track("a"), Some("uid-1"), Some("Ann")).await.unwrap(), 1);
+        assert_eq!(
+            queue
+                .push(&track("a"), Some("uid-1"), Some("Ann"))
+                .await
+                .unwrap(),
+            1
+        );
         assert!(changes.try_recv().is_ok());
         queue.push(&track("b"), None, None).await.unwrap();
         queue.push_next(&track("c"), None, None).await.unwrap();
-        let titles: Vec<String> = queue.entries().await.unwrap().into_iter().map(|entry| entry.track.title).collect();
+        let titles: Vec<String> = queue
+            .entries()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.track.title)
+            .collect();
         assert_eq!(titles, ["Track c", "Track a", "Track b"]);
         queue.move_entry(3, 2).await.unwrap();
-        let titles: Vec<String> = queue.entries().await.unwrap().into_iter().map(|entry| entry.track.title).collect();
+        let titles: Vec<String> = queue
+            .entries()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.track.title)
+            .collect();
         assert_eq!(titles, ["Track c", "Track b", "Track a"]);
         let removed = queue.remove(1).await.unwrap();
         assert_eq!(removed.track.title, "Track c");

@@ -3,12 +3,14 @@
 
 use std::time::{Duration, Instant};
 
-use cadence_ts3::{BotEvent, TsEngine};
 use cadence_core::{TsConnectionState, TsSettings};
+use cadence_ts3::TsEngine;
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() {
-    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::new("trace")).init();
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::new("trace"))
+        .init();
     let settings = TsSettings {
         enabled: true,
         host: "127.0.0.1".into(),
@@ -32,14 +34,21 @@ async fn main() {
         }
         let state = engine.status().state;
         if state as u8 != state_logged {
-            println!("+{:>7.3}s  state -> {:?}", start.elapsed().as_secs_f64(), state);
+            println!(
+                "+{:>7.3}s  state -> {:?}",
+                start.elapsed().as_secs_f64(),
+                state
+            );
             state_logged = state as u8;
         }
         if start.elapsed() > Duration::from_secs(15) {
             break;
         }
         if state == TsConnectionState::Disconnected && start.elapsed() > Duration::from_secs(3) {
-            println!("+{:>7.3}s  giving up: disconnected", start.elapsed().as_secs_f64());
+            println!(
+                "+{:>7.3}s  giving up: disconnected",
+                start.elapsed().as_secs_f64()
+            );
             break;
         }
     }

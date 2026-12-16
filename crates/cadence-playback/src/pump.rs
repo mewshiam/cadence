@@ -8,10 +8,13 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
-use cadence_audio::{FrameSplitter, FrameProcessor, OpusStreamEncoder, StereoDecoder, StreamMediaSource, FRAME_SAMPLES};
-use symphonia::core::io::MediaSource;
+use cadence_audio::{
+    FrameProcessor, FrameSplitter, OpusStreamEncoder, StereoDecoder, StreamMediaSource,
+    FRAME_SAMPLES,
+};
 use cadence_cache::CachedMedia;
 use cadence_core::{AudioSettings, Result};
+use symphonia::core::io::MediaSource;
 use tokio::sync::{mpsc, oneshot, watch};
 
 /// Where the decoder reads from. `Cached` also keeps the cache entry marked as in use, so
@@ -57,14 +60,31 @@ pub struct Pump {
 
 /// Start decoding. The task ends when the track is over, when `alive` turns false, or when
 /// the receiver of `frames` is dropped.
-pub fn spawn_pump(source: PumpSource, extension: Option<String>, start_ms: u64, settings: EncoderSettings, alive: watch::Receiver<bool>) -> Pump {
+pub fn spawn_pump(
+    source: PumpSource,
+    extension: Option<String>,
+    start_ms: u64,
+    settings: EncoderSettings,
+    alive: watch::Receiver<bool>,
+) -> Pump {
     let (frames_tx, frames_rx) = mpsc::channel::<Vec<u8>>(BUFFER_FRAMES);
     let (done_tx, done_rx) = oneshot::channel();
     let handle = tokio::task::spawn_blocking(move || {
-        let result = encode(source, extension.as_deref(), start_ms, settings, alive, frames_tx);
+        let result = encode(
+            source,
+            extension.as_deref(),
+            start_ms,
+            settings,
+            alive,
+            frames_tx,
+        );
         let _ = done_tx.send(result);
     });
-    Pump { frames: frames_rx, done: done_rx, handle }
+    Pump {
+        frames: frames_rx,
+        done: done_rx,
+        handle,
+    }
 }
 
 fn encode(
@@ -83,7 +103,9 @@ fn encode(
         }
     };
     let media = cached.as_mut().expect("cached media was just created");
-    let extension = extension.map(str::to_string).or_else(|| Some(media.info.extension.clone()));
+    let extension = extension
+        .map(str::to_string)
+        .or_else(|| Some(media.info.extension.clone()));
     // The decoder owns the byte source; the entry stays in use through the guard left behind.
     let placeholder: Box<dyn MediaSource> = Box::new(std::io::Cursor::new(Vec::<u8>::new()));
     let real = std::mem::replace(&mut media.source, placeholder);
@@ -104,12 +126,24 @@ fn run(
         decoder.seek(start_ms)?;
     }
     let mut splitter = FrameSplitter::new();
-    let mut encoder = OpusStreamEncoder::new(settings.bitrate_bps, settings.complexity, settings.mono, false)?;
-    let mut processor = FrameProcessor::new(settings.normalize, settings.target_lufs, volume_of(&settings.volume));
+    let mut encoder = OpusStreamEncoder::new(
+        settings.bitrate_bps,
+        settings.complexity,
+        settings.mono,
+        false,
+    )?;
+    let mut processor = FrameProcessor::new(
+        settings.normalize,
+        settings.target_lufs,
+        volume_of(&settings.volume),
+    );
     let mut mono = Vec::with_capacity(FRAME_SAMPLES);
     let mut count = 0u64;
 
-    let mut emit = |frame: cadence_audio::frames::Frame, encoder: &mut OpusStreamEncoder, processor: &mut FrameProcessor| -> Result<bool> {
+    let mut emit = |frame: cadence_audio::frames::Frame,
+                    encoder: &mut OpusStreamEncoder,
+                    processor: &mut FrameProcessor|
+     -> Result<bool> {
         let mut frame = frame;
         processor.set_volume(volume_of(&settings.volume));
         processor.process(&mut frame);
@@ -128,7 +162,7 @@ fn run(
         if !*alive.borrow() {
             return Ok(count);
         }
-        let Some(chunk) = decoder.next()? else { break };
+        let Some(chunk) = decoder.read()? else { break };
         for frame in splitter.push(&chunk) {
             if !emit(frame, &mut encoder, &mut processor)? {
                 return Ok(count);

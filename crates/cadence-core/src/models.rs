@@ -327,7 +327,11 @@ pub fn parse_position(input: &str) -> Option<u64> {
         match colon_parts.as_slice() {
             [m, s] => return Some(m.parse::<u64>().ok()? * 60_000 + s.parse::<u64>().ok()? * 1000),
             [h, m, s] => {
-                return Some(h.parse::<u64>().ok()? * 3_600_000 + m.parse::<u64>().ok()? * 60_000 + s.parse::<u64>().ok()? * 1000)
+                return Some(
+                    h.parse::<u64>().ok()? * 3_600_000
+                        + m.parse::<u64>().ok()? * 60_000
+                        + s.parse::<u64>().ok()? * 1000,
+                )
             }
             _ => {}
         }

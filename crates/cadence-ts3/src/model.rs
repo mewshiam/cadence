@@ -66,7 +66,9 @@ pub fn channel_path(channels: &[ChannelInfo], id: u64) -> String {
     let mut current = id;
     // A cycle would loop forever; the depth of a channel tree is small.
     for _ in 0..64 {
-        let Some(channel) = channels.iter().find(|c| c.id == current) else { break };
+        let Some(channel) = channels.iter().find(|c| c.id == current) else {
+            break;
+        };
         names.push(&channel.name);
         if channel.parent_id == 0 {
             break;
@@ -91,13 +93,10 @@ pub fn find_channel(channels: &[ChannelInfo], spec: &str) -> Option<u64> {
         if segment.is_empty() {
             return None;
         }
-        let Some(id) = channels
+        let id = channels
             .iter()
             .find(|c| c.parent_id == parent && c.name.eq_ignore_ascii_case(segment))
-            .map(|c| c.id)
-        else {
-            return None;
-        };
+            .map(|c| c.id)?;
         found = Some(id);
         parent = id;
     }
@@ -142,7 +141,11 @@ mod tests {
         assert_eq!(find_channel(&channels, "lobby/music"), Some(2));
         assert_eq!(find_channel(&channels, "/Lobby/Music/"), Some(2));
         assert_eq!(find_channel(&channels, "Lobby/Music/Deep"), Some(4));
-        assert_eq!(find_channel(&channels, "Music"), None, "a name alone only matches at the top level");
+        assert_eq!(
+            find_channel(&channels, "Music"),
+            None,
+            "a name alone only matches at the top level"
+        );
         assert_eq!(find_channel(&channels, "Lobby/Nope"), None);
         assert_eq!(find_channel(&channels, "99"), None);
     }

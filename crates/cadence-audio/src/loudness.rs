@@ -44,7 +44,12 @@ struct Biquad {
 
 impl Biquad {
     const fn new(b: [f64; 3], a: [f64; 2]) -> Self {
-        Self { b, a, s1: 0.0, s2: 0.0 }
+        Self {
+            b,
+            a,
+            s1: 0.0,
+            s2: 0.0,
+        }
     }
 
     fn process(&mut self, x: f64) -> f64 {
@@ -53,7 +58,6 @@ impl Biquad {
         self.s2 = self.b[2] * x - self.a[1] * y;
         y
     }
-
 }
 
 // K-weighting coefficients at 48 kHz from ITU-R BS.1770-4, Annex 1, Table 1.
@@ -69,12 +73,19 @@ fn loudness(mean_square: f64) -> f64 {
 
 /// Integrated loudness with the absolute (-70 LUFS) and relative (-10 LU) gates.
 fn gated_loudness(blocks: &[f64]) -> Option<f64> {
-    let gated: Vec<f64> = blocks.iter().copied().filter(|z| loudness(*z) > -70.0).collect();
+    let gated: Vec<f64> = blocks
+        .iter()
+        .copied()
+        .filter(|z| loudness(*z) > -70.0)
+        .collect();
     if gated.is_empty() {
         return None;
     }
     let threshold = loudness(gated.iter().sum::<f64>() / gated.len() as f64) - 10.0;
-    let kept: Vec<f64> = gated.into_iter().filter(|z| loudness(*z) > threshold).collect();
+    let kept: Vec<f64> = gated
+        .into_iter()
+        .filter(|z| loudness(*z) > threshold)
+        .collect();
     if kept.is_empty() {
         return None;
     }
@@ -120,7 +131,8 @@ impl LoudnessMeter {
     pub fn process(&mut self, samples: &[f32]) {
         for frame in samples.chunks_exact(CHANNELS) {
             for (channel, sample) in frame.iter().enumerate().take(CHANNELS) {
-                let weighted = self.highpass[channel].process(self.shelf[channel].process(*sample as f64));
+                let weighted =
+                    self.highpass[channel].process(self.shelf[channel].process(*sample as f64));
                 self.hop_sum[channel] += weighted * weighted;
             }
             self.hop_len += 1;
@@ -129,7 +141,13 @@ impl LoudnessMeter {
                 self.hops.push_back(self.hop_sum);
                 self.hop_sum = [0.0; CHANNELS];
                 if self.hops.len() >= BLOCK_HOPS {
-                    let sum: f64 = self.hops.iter().rev().take(BLOCK_HOPS).map(|hop| hop.iter().sum::<f64>()).sum();
+                    let sum: f64 = self
+                        .hops
+                        .iter()
+                        .rev()
+                        .take(BLOCK_HOPS)
+                        .map(|hop| hop.iter().sum::<f64>())
+                        .sum();
                     self.blocks.push_back(sum / (BLOCK_HOPS * HOP) as f64);
                     if self.blocks.len() > MAX_BLOCKS {
                         self.blocks.pop_front();
@@ -169,7 +187,14 @@ pub struct FrameProcessor {
 
 impl FrameProcessor {
     pub fn new(enabled: bool, target_lufs: f64, volume: f32) -> Self {
-        Self { meter: LoudnessMeter::new(), enabled, target_lufs: target_lufs.clamp(-40.0, 0.0), volume: volume.clamp(0.0, 1.5), gain_db: 0.0, limiter_gain: f64::INFINITY }
+        Self {
+            meter: LoudnessMeter::new(),
+            enabled,
+            target_lufs: target_lufs.clamp(-40.0, 0.0),
+            volume: volume.clamp(0.0, 1.5),
+            gain_db: 0.0,
+            limiter_gain: f64::INFINITY,
+        }
     }
 
     /// Forget the measurement of the previous track and restart at unity gain.
@@ -197,23 +222,36 @@ impl FrameProcessor {
     }
 
     pub fn reading(&self) -> LoudnessReading {
-        LoudnessReading { momentary_lufs: self.meter.momentary_lufs(), short_term_lufs: self.meter.short_term_lufs(), integrated_lufs: self.meter.integrated_lufs(), gain_db: self.gain_db }
+        LoudnessReading {
+            momentary_lufs: self.meter.momentary_lufs(),
+            short_term_lufs: self.meter.short_term_lufs(),
+            integrated_lufs: self.meter.integrated_lufs(),
+            gain_db: self.gain_db,
+        }
     }
 
     /// Apply normalisation, volume and limiting in place.
     pub fn process(&mut self, frame: &mut [f32]) {
         if self.enabled {
             self.meter.process(frame);
-            let measured = self.meter.short_term_lufs().or_else(|| self.meter.momentary_lufs()).filter(|lufs| *lufs > SILENCE_LUFS);
+            let measured = self
+                .meter
+                .short_term_lufs()
+                .or_else(|| self.meter.momentary_lufs())
+                .filter(|lufs| *lufs > SILENCE_LUFS);
             let wanted = match measured {
                 Some(measured) => (self.target_lufs - measured).clamp(MIN_GAIN_DB, MAX_GAIN_DB),
                 None => 0.0,
             };
             self.gain_db += (wanted - self.gain_db).clamp(-SLEW_DB, SLEW_DB);
         }
-        self.limiter_gain = (self.limiter_gain * 10f64.powf(LIMITER_RELEASE_DB / 20.0)).min(f64::INFINITY);
+        self.limiter_gain =
+            (self.limiter_gain * 10f64.powf(LIMITER_RELEASE_DB / 20.0)).min(f64::INFINITY);
         let gain = (10f64.powf(self.gain_db / 20.0) * self.volume as f64).min(self.limiter_gain);
-        let peak = frame.iter().fold(0f32, |peak, sample| peak.max(sample.abs())) as f64 * gain;
+        let peak = frame
+            .iter()
+            .fold(0f32, |peak, sample| peak.max(sample.abs())) as f64
+            * gain;
         if peak > 1.0 {
             self.limiter_gain = 0.98 * gain / peak;
         }
@@ -230,7 +268,13 @@ mod tests {
 
     fn sine(amplitude: f32, seconds: f64) -> Vec<f32> {
         let frames = (48_000.0 * seconds) as usize;
-        (0..frames).flat_map(|i| { let value = (i as f32 * 1000.0 * std::f32::consts::TAU / 48_000.0).sin() * amplitude; [value, value] }).collect()
+        (0..frames)
+            .flat_map(|i| {
+                let value =
+                    (i as f32 * 1000.0 * std::f32::consts::TAU / 48_000.0).sin() * amplitude;
+                [value, value]
+            })
+            .collect()
     }
 
     #[test]
@@ -261,9 +305,14 @@ mod tests {
         let reading = processor.reading();
         // The input measures -20 LUFS, so the -14 LUFS target needs about +6 dB.
         assert!(reading.gain_db > 4.5, "gain {} dB", reading.gain_db);
-        let tail_rms = (output[48_000 * 2..].iter().map(|s| s * s).sum::<f32>() / (output.len() - 48_000 * 2 * 2) as f32).sqrt();
+        let tail_rms = (output[48_000 * 2..].iter().map(|s| s * s).sum::<f32>()
+            / (output.len() - 48_000 * 2 * 2) as f32)
+            .sqrt();
         let input_rms = 0.1 / 2f32.sqrt();
-        assert!(((tail_rms / input_rms) as f64 - 10f64.powf(6.0 / 20.0)).abs() < 0.4, "tail rms {tail_rms}");
+        assert!(
+            ((tail_rms / input_rms) as f64 - 10f64.powf(6.0 / 20.0)).abs() < 0.4,
+            "tail rms {tail_rms}"
+        );
         assert!(output.iter().all(|s| s.abs() <= 1.0));
     }
 

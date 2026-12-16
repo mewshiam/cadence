@@ -176,7 +176,12 @@ impl PermissionSet {
     }
 
     pub fn from_names<S: AsRef<str>>(names: &[S]) -> Self {
-        PermissionSet(names.iter().filter_map(|n| Permission::parse(n.as_ref())).collect())
+        PermissionSet(
+            names
+                .iter()
+                .filter_map(|n| Permission::parse(n.as_ref()))
+                .collect(),
+        )
     }
 
     pub fn names(&self) -> Vec<&'static str> {
@@ -244,7 +249,12 @@ impl Role {
 
     /// Administrator: complete access.
     pub fn administrator() -> Role {
-        Role::built_in(ROLE_ADMIN, "Administrator", "Complete access to everything.", &Permission::ALL)
+        Role::built_in(
+            ROLE_ADMIN,
+            "Administrator",
+            "Complete access to everything.",
+            &Permission::ALL,
+        )
     }
 
     /// Moderator: queue management, removal, skipping, playlists.
@@ -301,14 +311,23 @@ impl Role {
                 ROLE_LISTENER,
                 "Listener",
                 "Request tracks, view the queue and the current song.",
-                &[Permission::RequestMusic, Permission::ViewQueue, Permission::VoteSkip],
+                &[
+                    Permission::RequestMusic,
+                    Permission::ViewQueue,
+                    Permission::VoteSkip,
+                ],
             )
         }
     }
 
     /// The four roles created in a fresh database.
     pub fn built_ins() -> Vec<Role> {
-        vec![Role::administrator(), Role::moderator(), Role::dj(), Role::listener()]
+        vec![
+            Role::administrator(),
+            Role::moderator(),
+            Role::dj(),
+            Role::listener(),
+        ]
     }
 }
 
@@ -361,12 +380,23 @@ impl Actor {
     }
 
     /// A TeamSpeak client; the union of all roles matching its groups/uid, or the default role.
-    pub fn teamspeak(name: &str, unique_id: &str, client_id: u16, server_groups: Vec<u64>, roles: &[Role]) -> Actor {
+    pub fn teamspeak(
+        name: &str,
+        unique_id: &str,
+        client_id: u16,
+        server_groups: Vec<u64>,
+        roles: &[Role],
+    ) -> Actor {
         let mut permissions = PermissionSet::none();
         let mut matched = false;
         let mut is_admin = false;
         for role in roles {
-            if role.ts_server_groups.iter().any(|g| server_groups.contains(g)) || role.ts_unique_ids.iter().any(|u| u == unique_id) {
+            if role
+                .ts_server_groups
+                .iter()
+                .any(|g| server_groups.contains(g))
+                || role.ts_unique_ids.iter().any(|u| u == unique_id)
+            {
                 matched = true;
                 permissions.0.extend(role.permissions.0.iter().copied());
                 is_admin |= role.id == ROLE_ADMIN;
@@ -421,7 +451,11 @@ impl Actor {
         if self.can(p) {
             Ok(())
         } else {
-            Err(crate::error::Error::PermissionDenied(format!("`{}` requires the `{}` permission", self.name, p.as_str())))
+            Err(crate::error::Error::PermissionDenied(format!(
+                "`{}` requires the `{}` permission",
+                self.name,
+                p.as_str()
+            )))
         }
     }
 
