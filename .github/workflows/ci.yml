@@ -34,7 +34,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # The arm64 macOS runners are capacity-limited and jobs can go unacquired; the
+        # Intel image runs the same code.
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -106,10 +108,17 @@ jobs:
             target: x86_64-pc-windows-msvc
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - os: macos-latest
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          # Apple Silicon builds are cross-compiled on the Intel image.
+          - os: macos-15-intel
             target: aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --workspace
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --workspace --target ${{ matrix.target }}

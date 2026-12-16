@@ -14,6 +14,7 @@ use cadence_ts3::engine::MessageKind;
 use tokio::sync::watch;
 
 use crate::commands::CommandHandler;
+use crate::greetings;
 use crate::player::{EndReason, Player, PlayerEvent, Source};
 
 /// Chat and channel automation switches, taken from the settings.
@@ -31,7 +32,15 @@ pub struct BotSettings {
     pub resume_when_listeners_return: bool,
     /// Keep playing with an empty channel (24/7 mode).
     pub always_on: bool,
+    /// Welcome clients who enter the server with a private message.
+    pub greetings_enabled: bool,
+    /// The message; `{name}` is the client's nickname, `random` picks a preset.
+    pub greeting_template: String,
 }
+
+/// Clients who are listed while the connection is being set up are not greeted: the bot
+/// would welcome everybody who is already there.
+const JOIN_SETTLE: Duration = Duration::from_secs(3);
 
 /// Everything the bot task drives.
 pub struct MusicBot {
@@ -40,6 +49,10 @@ pub struct MusicBot {
     storage: Arc<Storage>,
     commands: Arc<CommandHandler>,
     settings: BotSettings,
+    /// Settings changes while the bot runs.
+    settings_rx: watch::Receiver<BotSettings>,
+    /// When the current connection was established.
+    connected_at: Option<Instant>,
     /// Paused by the automation; resumed when listeners return.
     paused_by_automation: bool,
     /// Paused because the connection was lost; resumed when it is back.
@@ -53,14 +66,17 @@ impl MusicBot {
         player: Player,
         storage: Arc<Storage>,
         commands: Arc<CommandHandler>,
-        settings: BotSettings,
+        mut settings: watch::Receiver<BotSettings>,
     ) -> Self {
+        let current = settings.borrow_and_update().clone();
         Self {
             engine,
             player,
             storage,
             commands,
-            settings,
+            settings: current,
+            settings_rx: settings,
+            connected_at: None,
             paused_by_automation: false,
             paused_by_disconnect: false,
             empty_since: None,
@@ -90,6 +106,11 @@ impl MusicBot {
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {}
                 },
                 _ = tick.tick() => self.on_tick().await,
+                changed = self.settings_rx.changed() => {
+                    if changed.is_ok() {
+                        self.settings = self.settings_rx.borrow_and_update().clone();
+                    }
+                }
                 _ = shutdown.changed() => {
                     if *shutdown.borrow() {
                         break;
@@ -144,6 +165,7 @@ impl MusicBot {
                 }
             }
             BotEvent::Connected { server, channel } => {
+                self.connected_at = Some(Instant::now());
                 let _ = self
                     .storage
                     .activity_add("teamspeak", &format!("Connected to {server} in {channel}"))
@@ -156,6 +178,7 @@ impl MusicBot {
                 }
             }
             BotEvent::Disconnected { reason } => {
+                self.connected_at = None;
                 let _ = self
                     .storage
                     .activity_add("teamspeak", &format!("Disconnected: {reason}"))
@@ -168,12 +191,44 @@ impl MusicBot {
             BotEvent::Error(error) => {
                 tracing::warn!(target: "cadence::bot", "TeamSpeak: {error}");
             }
+            BotEvent::ClientJoined(info) => self.greet(info).await,
             BotEvent::CanSendAudio(_)
-            | BotEvent::ClientJoined(_)
             | BotEvent::ClientLeft { .. }
             | BotEvent::ClientMoved { .. }
             | BotEvent::BotMoved { .. } => {}
         }
+    }
+
+    /// Send the greeting to a client who joined, unless it is the bot itself, a server
+    /// query, or one of the clients listed while the connection was set up.
+    async fn greet(&mut self, info: cadence_ts3::ClientInfo) {
+        if !self.settings.greetings_enabled || info.is_query {
+            return;
+        }
+        if !self
+            .connected_at
+            .is_some_and(|since| since.elapsed() >= JOIN_SETTLE)
+        {
+            return;
+        }
+        let status = self.engine.status();
+        let own_id = status.client_id;
+        let own_uid = status.unique_id.clone();
+        drop(status);
+        if own_id == Some(info.id) || info.unique_id.as_deref() == Some(own_uid.as_str()) {
+            return;
+        }
+        let Some(text) = greetings::render(&self.settings.greeting_template, &info.name) else {
+            return;
+        };
+        let _ = self
+            .engine
+            .send(cadence_ts3::EngineCommand::SendMessage {
+                target: MessageKind::Client(info.id),
+                text,
+            })
+            .await;
+        tracing::debug!(target: "cadence::bot", "greeted {}", info.name);
     }
 
     async fn on_player_event(&mut self, event: PlayerEvent) {
@@ -237,7 +292,9 @@ impl MusicBot {
             }
             PlayerEvent::RadioStopped
             | PlayerEvent::QueueChanged
-            | PlayerEvent::TrackFinished { .. } => {}
+            | PlayerEvent::TrackFinished { .. }
+            | PlayerEvent::ClipStarted { .. }
+            | PlayerEvent::ClipFinished { .. } => {}
         }
     }
 

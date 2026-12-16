@@ -9,6 +9,7 @@
 
 pub mod bot;
 pub mod commands;
+pub mod greetings;
 pub mod player;
 pub mod pump;
 pub mod queue;
@@ -17,8 +18,8 @@ pub mod sink;
 pub use bot::{BotSettings, MusicBot};
 pub use commands::{ChatCommand, CommandHandler, VolumeChange};
 pub use player::{
-    AddOutcome, EndReason, Player, PlayerCommand, PlayerDeps, PlayerEvent, PlayerSettings,
-    PlayerState, Source,
+    AddOutcome, ClipState, EndReason, Player, PlayerCommand, PlayerDeps, PlayerEvent,
+    PlayerSettings, PlayerState, Source,
 };
 pub use queue::{QueueError, QueueManager};
 pub use sink::{RecordingSink, VoiceSink};

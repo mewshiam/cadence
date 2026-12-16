@@ -52,6 +52,8 @@ pub enum ChatCommand {
     Pick(u64),
     Playlist(Vec<String>),
     Radio(Vec<String>),
+    /// `!clip` lists the soundboard clips, `!clip <name>` plays one over the track.
+    Clip(Vec<String>),
     Help(String),
     Stats,
     Ping,
@@ -126,6 +128,9 @@ pub fn parse(prefix: &str, text: &str) -> Option<ChatCommand> {
             ChatCommand::Playlist(argument.split_whitespace().map(str::to_string).collect())
         }
         "radio" => ChatCommand::Radio(argument.split_whitespace().map(str::to_string).collect()),
+        "clip" | "sound" | "sfx" => {
+            ChatCommand::Clip(argument.split_whitespace().map(str::to_string).collect())
+        }
         "help" | "commands" | "?" => ChatCommand::Help(argument.to_ascii_lowercase()),
         "stats" | "info" => ChatCommand::Stats,
         "ping" => ChatCommand::Ping,
@@ -161,6 +166,10 @@ fn permission_of(command: &ChatCommand) -> Permission {
             Some("play") => Permission::ControlRadio,
             Some("add") | Some("remove") => Permission::ManageRadio,
             _ => Permission::ViewQueue,
+        },
+        ChatCommand::Clip(words) => match words.first().map(String::as_str) {
+            None | Some("list") => Permission::ViewQueue,
+            Some(_) => Permission::UseSoundboard,
         },
         _ => Permission::ViewQueue,
     }
@@ -221,6 +230,8 @@ pub struct CommandHandler {
     searches: Mutex<HashMap<String, (Vec<Track>, Instant)>>,
     /// Skip votes per running track: the client ids that voted.
     votes: Mutex<HashMap<String, HashSet<u16>>>,
+    /// Where the soundboard clips are stored; `!clip` is unavailable without it.
+    soundboard_dir: Option<std::path::PathBuf>,
     started_at: Instant,
 }
 
@@ -240,8 +251,15 @@ impl CommandHandler {
             settings: std::sync::Mutex::new(settings),
             searches: Mutex::new(HashMap::new()),
             votes: Mutex::new(HashMap::new()),
+            soundboard_dir: None,
             started_at: Instant::now(),
         }
+    }
+
+    /// Serve the soundboard clips in `!clip` from this directory.
+    pub fn with_soundboard(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.soundboard_dir = Some(dir.into());
+        self
     }
 
     pub fn set_settings(&self, settings: CommandSettings) {
@@ -351,6 +369,7 @@ impl CommandHandler {
             ChatCommand::Pick(number) => self.pick(actor, *number, scope).await?,
             ChatCommand::Playlist(words) => self.playlist(actor, words).await?,
             ChatCommand::Radio(words) => self.radio(actor, words).await?,
+            ChatCommand::Clip(words) => self.clip(actor, words).await?,
             ChatCommand::Help(topic) => vec![self.help(actor, topic)],
             ChatCommand::Stats => vec![self.stats_line().await],
             ChatCommand::Ping => vec![format!(
@@ -758,7 +777,7 @@ impl CommandHandler {
     }
 
     fn help(&self, actor: &Actor, topic: &str) -> String {
-        let commands: [(&str, Permission, &str); 23] = [
+        let commands: [(&str, Permission, &str); 24] = [
             (
                 "play <link or words>",
                 Permission::RequestMusic,
@@ -836,6 +855,11 @@ impl CommandHandler {
                 Permission::ViewQueue,
                 "radio stations",
             ),
+            (
+                "clip [list|<name>]",
+                Permission::UseSoundboard,
+                "play a soundboard clip over the music",
+            ),
             ("stats", Permission::ViewQueue, "bot statistics"),
             ("ping", Permission::ViewQueue, "check that the bot answers"),
         ];
@@ -843,6 +867,7 @@ impl CommandHandler {
         match topic {
             "playlist" => format!("Playlists: {prefix}playlist list, {prefix}playlist play <name>, {prefix}playlist save <name>, {prefix}playlist delete <name>, {prefix}playlist shuffle <name>."),
             "radio" => format!("Radio: {prefix}radio list, {prefix}radio play <name>, {prefix}radio stop, {prefix}radio add <name> <url>, {prefix}radio remove <name>."),
+            "clip" => format!("Soundboard: {prefix}clip lists the clips, {prefix}clip <name> plays one."),
             _ => {
                 let mut lines = Vec::new();
                 for (command, permission, text) in commands {
@@ -854,6 +879,49 @@ impl CommandHandler {
                     return "You have no chat commands. Ask a moderator for a role.".to_string();
                 }
                 lines.join("\n")
+            }
+        }
+    }
+
+    /// `!clip` lists the saved soundboard clips, `!clip <name>` plays one over the music.
+    async fn clip(&self, _actor: &Actor, words: &[String]) -> Result<Vec<String>> {
+        match words.first().map(String::as_str) {
+            None | Some("list") => {
+                let clips = self.storage.sound_clips().await?;
+                if clips.is_empty() {
+                    return Ok(vec![
+                        "No soundboard clips saved. Add one in the dashboard.".into()
+                    ]);
+                }
+                let names: Vec<String> = clips
+                    .iter()
+                    .map(|clip| {
+                        if clip.category.is_empty() {
+                            clip.name.clone()
+                        } else {
+                            format!("{} ({})", clip.name, clip.category)
+                        }
+                    })
+                    .collect();
+                Ok(vec![format!("Soundboard: {}.", names.join(", "))])
+            }
+            Some(name) => {
+                let Some(dir) = self.soundboard_dir.as_deref() else {
+                    return Err(Error::PermissionDenied(
+                        "the soundboard is not available here".into(),
+                    ));
+                };
+                let clip = self
+                    .storage
+                    .sound_clips()
+                    .await?
+                    .into_iter()
+                    .find(|clip| clip.name.eq_ignore_ascii_case(name) || clip.id == name)
+                    .ok_or_else(|| Error::NotFound(format!("no soundboard clip named {name}")))?;
+                self.player
+                    .play_clip(dir.join(&clip.file_name), &clip.name, clip.volume, true)
+                    .await?;
+                Ok(vec![format!("Playing {}.", clip.name)])
             }
         }
     }

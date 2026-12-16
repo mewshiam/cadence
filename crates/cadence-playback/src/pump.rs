@@ -22,6 +22,11 @@ use tokio::sync::{mpsc, oneshot, watch};
 pub enum PumpSource {
     Cached(CachedMedia),
     Live(StreamMediaSource),
+    /// A local file (a soundboard clip); nothing to keep in use.
+    File {
+        source: Box<dyn MediaSource>,
+        extension: String,
+    },
 }
 
 /// Opus encoder settings; the volume is shared so it changes without restarting the track.
@@ -97,6 +102,10 @@ fn encode(
 ) -> Result<u64> {
     let mut cached = match source {
         PumpSource::Cached(media) => Some(media),
+        PumpSource::File { source, extension } => {
+            let mut decoder = StereoDecoder::open(source, Some(&extension))?;
+            return run(&mut decoder, 0, settings, alive, frames);
+        }
         PumpSource::Live(live) => {
             let mut decoder = StereoDecoder::open(Box::new(live), extension)?;
             return run(&mut decoder, 0, settings, alive, frames);

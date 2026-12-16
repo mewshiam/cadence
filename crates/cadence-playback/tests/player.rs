@@ -856,3 +856,265 @@ async fn chat_commands_follow_the_roles() {
     .await;
     rig.shutdown().await;
 }
+
+/// A clip file of `seconds` in its own temporary directory.
+fn clip_file(name: &str, seconds: u64) -> PathBuf {
+    let dir = temp_dir(&format!("clip-{name}"));
+    let path = dir.join(format!("{name}.wav"));
+    std::fs::write(&path, wav_bytes(seconds)).unwrap();
+    path
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_clip_plays_over_the_track_and_the_track_continues() {
+    let rig = rig("clip", PlayerSettings::default()).await;
+    let mut events = rig.player.subscribe();
+    let ding = clip_file("ding", 1);
+
+    let tone = track(rig.server.url("/tone.wav"), "Tone", 3);
+    rig.player
+        .queue_add(tone.clone(), None, Some("Ann".into()))
+        .await
+        .unwrap();
+    wait_for(Duration::from_secs(5), "the track to start", || {
+        rig.player.state().status == PlaybackStatus::Playing
+    })
+    .await;
+    wait_for(Duration::from_secs(3), "half a second of the track", || {
+        rig.player.state().position_ms >= 500
+    })
+    .await;
+    let before = rig.player.state().position_ms;
+    let frames_before = rig.sink.frame_count();
+
+    rig.player
+        .play_clip(&ding, "Ding", 100, true)
+        .await
+        .unwrap();
+    wait_for(Duration::from_secs(3), "the clip to start", || {
+        rig.player.state().clip.is_some()
+    })
+    .await;
+    {
+        let state = rig.player.state();
+        assert_eq!(
+            state.clip.as_ref().map(|clip| clip.name.as_str()),
+            Some("Ding")
+        );
+        assert_eq!(state.clip.as_ref().map(|clip| clip.queued), Some(0));
+        // Held for the clip, not paused.
+        assert_eq!(state.status, PlaybackStatus::Playing);
+        assert_eq!(state.track.as_ref().map(Track::key), Some(tone.key()));
+    }
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let during = rig.player.state().position_ms;
+    assert!(
+        during <= before + 120,
+        "the track kept playing during the clip: {before} -> {during}"
+    );
+    assert_eq!(
+        rig.player
+            .state()
+            .clip
+            .as_ref()
+            .map(|clip| clip.name.as_str()),
+        Some("Ding")
+    );
+
+    wait_for(Duration::from_secs(5), "the clip to end", || {
+        rig.player.state().clip.is_none()
+    })
+    .await;
+    let clip_frames = rig.sink.frame_count() - frames_before;
+    // One second of audio is fifty frames.
+    assert!(
+        (45..=56).contains(&clip_frames),
+        "the clip sent {clip_frames} frames"
+    );
+
+    // The clip was announced, then the track finished in full, not earlier.
+    let started = next_signal(&mut events).await;
+    assert!(
+        matches!(started, PlayerEvent::TrackStarted { .. }),
+        "{started:?}"
+    );
+    let started = next_signal(&mut events).await;
+    assert_eq!(
+        started,
+        PlayerEvent::ClipStarted {
+            name: "Ding".into()
+        }
+    );
+    let finished = next_signal(&mut events).await;
+    assert_eq!(
+        finished,
+        PlayerEvent::ClipFinished {
+            name: "Ding".into(),
+            error: None,
+        }
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        rig.player.state().position_ms > during,
+        "the track did not continue after the clip"
+    );
+    let finished = next_signal(&mut events).await;
+    assert_eq!(
+        finished,
+        PlayerEvent::TrackFinished {
+            track: tone.clone(),
+            played_ms: played_ms(&finished),
+            reason: EndReason::Completed
+        }
+    );
+    assert!(
+        (2_900..=3_100).contains(&played_ms(&finished)),
+        "played {}",
+        played_ms(&finished)
+    );
+    assert_eq!(rig.player.state().clip, None);
+    rig.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn clips_are_queued_in_order_and_a_missing_file_is_reported() {
+    let rig = rig("clip-queue", PlayerSettings::default()).await;
+    let mut events = rig.player.subscribe();
+    let first = clip_file("first", 1);
+    let second = clip_file("second", 1);
+    let missing = clip_file("missing", 1);
+    std::fs::remove_file(&missing).unwrap();
+
+    // Nothing plays: the clips are the whole output.
+    rig.player
+        .play_clip(&first, "One", 100, false)
+        .await
+        .unwrap();
+    rig.player
+        .play_clip(&second, "Two", 100, false)
+        .await
+        .unwrap();
+    wait_for(Duration::from_secs(3), "the first clip", || {
+        rig.player
+            .state()
+            .clip
+            .as_ref()
+            .map(|clip| clip.name.as_str())
+            == Some("One")
+    })
+    .await;
+    assert_eq!(
+        rig.player.state().clip.as_ref().map(|clip| clip.queued),
+        Some(1),
+        "the second clip waits"
+    );
+    assert_eq!(rig.player.state().status, PlaybackStatus::Stopped);
+
+    let started = next_signal(&mut events).await;
+    assert_eq!(started, PlayerEvent::ClipStarted { name: "One".into() });
+    let finished = next_signal(&mut events).await;
+    assert_eq!(
+        finished,
+        PlayerEvent::ClipFinished {
+            name: "One".into(),
+            error: None,
+        }
+    );
+    let started = next_signal(&mut events).await;
+    assert_eq!(started, PlayerEvent::ClipStarted { name: "Two".into() });
+
+    // A file that cannot be opened fails its own request and is skipped.
+    let error = rig
+        .player
+        .play_clip(&missing, "Missing", 100, false)
+        .await
+        .expect_err("a missing clip file is an error");
+    assert!(error.to_string().contains("Missing"), "{error}");
+    wait_for(Duration::from_secs(6), "every clip to end", || {
+        rig.player.state().clip.is_none()
+    })
+    .await;
+    let finished = next_signal(&mut events).await;
+    assert_eq!(
+        finished,
+        PlayerEvent::ClipFinished {
+            name: "Two".into(),
+            error: None,
+        }
+    );
+    assert!(rig
+        .player
+        .state()
+        .last_error
+        .as_deref()
+        .unwrap_or("")
+        .contains("Missing"));
+    assert_eq!(rig.player.state().status, PlaybackStatus::Stopped);
+    rig.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pause_during_a_clip_outlasts_the_clip() {
+    let rig = rig("clip-pause", PlayerSettings::default()).await;
+    let ding = clip_file("ding", 1);
+
+    let tone = track(rig.server.url("/tone.wav"), "Tone", 3);
+    rig.player
+        .queue_add(tone.clone(), None, None)
+        .await
+        .unwrap();
+    wait_for(Duration::from_secs(5), "the track to start", || {
+        rig.player.state().status == PlaybackStatus::Playing
+    })
+    .await;
+    rig.player
+        .play_clip(&ding, "Ding", 100, true)
+        .await
+        .unwrap();
+    wait_for(Duration::from_secs(3), "the clip", || {
+        rig.player.state().clip.is_some()
+    })
+    .await;
+    rig.player.pause().await;
+    wait_for(Duration::from_secs(5), "the clip to end", || {
+        rig.player.state().clip.is_none()
+    })
+    .await;
+    assert_eq!(rig.player.state().status, PlaybackStatus::Paused);
+    let paused_at = rig.player.state().position_ms;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(rig.player.state().position_ms, paused_at);
+
+    // Resuming during a clip continues the track once the clip is over.
+    rig.player
+        .play_clip(&ding, "Ding", 100, true)
+        .await
+        .unwrap();
+    wait_for(Duration::from_secs(3), "the second clip", || {
+        rig.player.state().clip.is_some()
+    })
+    .await;
+    assert_eq!(rig.player.state().status, PlaybackStatus::Paused);
+    rig.player.resume().await;
+    wait_for(
+        Duration::from_secs(2),
+        "the track to continue after the clip",
+        || rig.player.state().status == PlaybackStatus::Playing,
+    )
+    .await;
+    let resumed = rig.player.state().position_ms;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        rig.player.state().position_ms <= resumed + 120,
+        "the track played over the clip"
+    );
+    wait_for(Duration::from_secs(5), "the clip to end", || {
+        rig.player.state().clip.is_none()
+    })
+    .await;
+    wait_for(Duration::from_secs(6), "the track to finish", || {
+        rig.player.state().status == PlaybackStatus::Stopped
+    })
+    .await;
+    rig.shutdown().await;
+}

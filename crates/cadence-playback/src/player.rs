@@ -6,6 +6,8 @@
 //! (see [`crate::pump`]); a pacer task hands the encoded frames to the [`VoiceSink`] at a
 //! real-time pace of one 20 ms frame every 20 ms.
 
+use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -68,6 +70,17 @@ pub struct PlayerState {
     /// True when the bytes of the current track came from the audio cache.
     pub from_cache: bool,
     pub started_at: Option<DateTime<Utc>>,
+    /// The soundboard clip or spoken message playing over the track.
+    pub clip: Option<ClipState>,
+}
+
+/// A clip that is playing over the current track.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ClipState {
+    pub name: String,
+    pub started_at: DateTime<Utc>,
+    /// Clips waiting behind this one (spoken messages are spoken in order).
+    pub queued: usize,
 }
 
 impl PlayerState {
@@ -109,6 +122,13 @@ pub enum PlayerEvent {
         track: Track,
         played_ms: u64,
         reason: EndReason,
+    },
+    ClipStarted {
+        name: String,
+    },
+    ClipFinished {
+        name: String,
+        error: Option<String>,
     },
     QueueChanged,
     RadioStarted(RadioStation),
@@ -172,6 +192,16 @@ pub enum PlayerCommand {
         reply: Option<oneshot::Sender<Result<()>>>,
     },
     RadioStop,
+    /// Play a local audio file over the current track (soundboard, text-to-speech).
+    PlayClip {
+        path: PathBuf,
+        name: String,
+        /// 0-150, independent of the player volume.
+        volume: u8,
+        /// Replace a clip that is still playing; otherwise wait behind it.
+        interrupt: bool,
+        reply: Option<oneshot::Sender<Result<()>>>,
+    },
     SetListeners(u32),
     UpdateSettings(PlayerSettings),
     Shutdown,
@@ -224,6 +254,9 @@ impl Player {
             repeat: RepeatMode::Off,
             shuffle: false,
             from_cache: false,
+            clip: None,
+            clip_queue: VecDeque::new(),
+            pause_pending: false,
         };
         let handle = tokio::spawn(actor.run(command_rx, done_rx));
         (
@@ -390,6 +423,28 @@ impl Player {
         let _ = self.send(PlayerCommand::RadioStop).await;
     }
 
+    /// Play a local audio file (a soundboard clip, a spoken message) over the current
+    /// track. The track waits while the clip plays and continues afterwards.
+    pub async fn play_clip(
+        &self,
+        path: impl Into<PathBuf>,
+        name: impl Into<String>,
+        volume: u8,
+        interrupt: bool,
+    ) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.send(PlayerCommand::PlayClip {
+            path: path.into(),
+            name: name.into(),
+            volume,
+            interrupt,
+            reply: Some(tx),
+        })
+        .await?;
+        rx.await
+            .map_err(|_| Error::Audio("the player dropped the request".into()))?
+    }
+
     pub fn set_listeners(&self, listeners: u32) {
         let _ = self.try_send(PlayerCommand::SetListeners(listeners));
     }
@@ -469,6 +524,23 @@ struct SessionDone {
     error: Option<Error>,
 }
 
+/// A soundboard clip or a spoken message playing over the current track.
+struct Clip {
+    name: String,
+    started_at: DateTime<Utc>,
+    session: Session,
+    /// The current track was paused for the clip and continues when it is over.
+    holds_main: bool,
+}
+
+/// A clip waiting for the one that plays.
+struct QueuedClip {
+    path: PathBuf,
+    name: String,
+    volume: u8,
+    reply: Option<oneshot::Sender<Result<()>>>,
+}
+
 /// How a track is started.
 struct Start {
     track: Track,
@@ -505,6 +577,10 @@ struct Actor {
     repeat: RepeatMode,
     shuffle: bool,
     from_cache: bool,
+    clip: Option<Clip>,
+    clip_queue: VecDeque<QueuedClip>,
+    /// Pause requested while the current track was still being opened.
+    pause_pending: bool,
 }
 
 impl Actor {
@@ -542,6 +618,10 @@ impl Actor {
         }
         match &self.current {
             None => PlaybackStatus::Stopped,
+            // Held for a clip: not paused as far as the user is concerned.
+            Some(_) if self.clip.as_ref().is_some_and(|clip| clip.holds_main) => {
+                PlaybackStatus::Playing
+            }
             Some(current) if current.is_paused() => PlaybackStatus::Paused,
             Some(_) => PlaybackStatus::Playing,
         }
@@ -566,6 +646,11 @@ impl Actor {
             last_error: self.last_error.clone(),
             from_cache: self.from_cache,
             started_at: current.map(|current| current.started_at),
+            clip: self.clip.as_ref().map(|clip| ClipState {
+                name: clip.name.clone(),
+                started_at: clip.started_at,
+                queued: self.clip_queue.len(),
+            }),
         }
     }
 
@@ -627,6 +712,10 @@ impl Actor {
     }
 
     async fn shutdown(&mut self) {
+        if let Some(clip) = self.clip.as_mut() {
+            clip.session.stop();
+        }
+        self.clip = None;
         if let Some(mut current) = self.current.take() {
             if let Some(session) = current.session.as_mut() {
                 session.stop();
@@ -763,6 +852,46 @@ impl Actor {
                     self.publish();
                 }
             }
+            PlayerCommand::PlayClip {
+                path,
+                name,
+                volume,
+                interrupt,
+                reply,
+            } => {
+                // A clip that interrupts takes over from the one playing, including the
+                // track it holds; otherwise it waits behind the clips already queued.
+                let held = self.clip.as_ref().is_some_and(|clip| clip.holds_main);
+                if interrupt || self.clip.is_none() {
+                    self.play_clip(
+                        QueuedClip {
+                            path,
+                            name,
+                            volume,
+                            reply,
+                        },
+                        held,
+                    );
+                } else if !path.is_file() {
+                    let error = Error::NotFound(format!(
+                        "the clip \"{name}\" ({}) does not exist",
+                        path.display()
+                    ));
+                    self.last_error = Some(error.to_string());
+                    self.publish();
+                    answer(reply, Err(error));
+                } else {
+                    // The request is accepted now; a failure when the clip plays is an event.
+                    self.clip_queue.push_back(QueuedClip {
+                        path,
+                        name,
+                        volume,
+                        reply: None,
+                    });
+                    self.publish();
+                    answer(reply, Ok(()));
+                }
+            }
             PlayerCommand::SetListeners(listeners) => {
                 self.listeners = listeners;
                 self.publish();
@@ -840,6 +969,10 @@ impl Actor {
 
     /// Pause the running decoder/pacer; a restored track (no session) is already paused.
     async fn pause_session(&mut self) {
+        // A pause during a clip outlast the clip: the track does not continue afterwards.
+        if let Some(clip) = self.clip.as_mut() {
+            clip.holds_main = false;
+        }
         if let Some(session) = self
             .current
             .as_ref()
@@ -847,10 +980,20 @@ impl Actor {
         {
             let _ = session.paused.send(true);
             self.publish();
+        } else if self.buffering {
+            // The track is still being opened: it starts paused.
+            self.pause_pending = true;
         }
     }
 
     async fn resume(&mut self) {
+        self.pause_pending = false;
+        if let Some(clip) = self.clip.as_mut() {
+            // A clip has the output; the track continues when it is over.
+            clip.holds_main = true;
+            self.publish();
+            return;
+        }
         match self.current.as_mut() {
             Some(current) => {
                 if let Some(session) = current.session.as_ref() {
@@ -1108,13 +1251,31 @@ impl Actor {
         let launched = match self.open_source(&track).await {
             Ok((pump_source, extension, from_cache)) => {
                 self.from_cache = from_cache;
-                self.launch(pump_source, extension, start_ms)
+                self.launch(
+                    pump_source,
+                    extension,
+                    start_ms,
+                    EncoderSettings::from_settings(&self.settings.audio, self.volume.clone()),
+                )
             }
             Err(error) => Err(error),
         };
         match launched {
             Ok(session) => {
                 self.buffering = false;
+                // Paused while the track was still being opened, or held for a clip that
+                // plays now: the session starts paused.
+                let pause = std::mem::take(&mut self.pause_pending);
+                let held = match self.clip.as_mut() {
+                    Some(clip) => {
+                        clip.holds_main = !pause;
+                        true
+                    }
+                    None => false,
+                };
+                if pause || held {
+                    let _ = session.paused.send(true);
+                }
                 let current = self.current.as_mut().expect("set above");
                 current.session = Some(session);
                 current.idle_position_ms = 0;
@@ -1238,8 +1399,8 @@ impl Actor {
         source: PumpSource,
         extension: Option<String>,
         start_ms: u64,
+        settings: EncoderSettings,
     ) -> Result<Session> {
-        let settings = EncoderSettings::from_settings(&self.settings.audio, self.volume.clone());
         let id = self.next_session_id;
         self.next_session_id += 1;
         let (alive, alive_rx) = watch::channel(true);
@@ -1264,6 +1425,114 @@ impl Actor {
             pump: Some(pump.handle),
             pacer: Some(pacer),
         })
+    }
+
+    /// Play a local file over the current track. `held` says that the track is already
+    /// held for the clip before this one, so this clip takes over without a gap in which
+    /// the track would play. Returns false when the file could not be played.
+    fn play_clip(&mut self, clip: QueuedClip, held: bool) -> bool {
+        let QueuedClip {
+            path,
+            name,
+            volume,
+            reply,
+        } = clip;
+        let launched = match std::fs::File::open(&path) {
+            Ok(file) => {
+                let extension = path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .unwrap_or("wav")
+                    .to_ascii_lowercase();
+                // A clip has a volume of its own, and it is too short for the loudness
+                // normalisation to settle.
+                let mut settings = EncoderSettings::from_settings(
+                    &self.settings.audio,
+                    Arc::new(AtomicU8::new(volume.min(150))),
+                );
+                settings.normalize = false;
+                self.launch(
+                    PumpSource::File {
+                        source: Box::new(file),
+                        extension,
+                    },
+                    None,
+                    0,
+                    settings,
+                )
+            }
+            Err(error) => Err(Error::NotFound(format!(
+                "the clip \"{name}\" ({}) could not be opened: {error}",
+                path.display()
+            ))),
+        };
+        match launched {
+            Ok(session) => {
+                // A clip that is still playing is replaced; its end is told apart by id.
+                if let Some(previous) = self.clip.as_mut() {
+                    previous.session.stop();
+                }
+                let holds_main = held
+                    || self
+                        .current
+                        .as_ref()
+                        .is_some_and(|current| !current.is_paused());
+                if let Some(session) = self
+                    .current
+                    .as_ref()
+                    .and_then(|current| current.session.as_ref())
+                {
+                    let _ = session.paused.send(true);
+                }
+                tracing::debug!(target: "cadence::playback", "playing clip {name}");
+                self.clip = Some(Clip {
+                    name: name.clone(),
+                    started_at: Utc::now(),
+                    session,
+                    holds_main,
+                });
+                self.publish();
+                self.emit(PlayerEvent::ClipStarted { name });
+                answer(reply, Ok(()));
+                true
+            }
+            Err(error) => {
+                let message = error.to_string();
+                tracing::warn!(target: "cadence::playback", "{message}");
+                self.last_error = Some(message.clone());
+                self.publish();
+                self.emit(PlayerEvent::Error(message));
+                answer(reply, Err(error));
+                false
+            }
+        }
+    }
+
+    /// The current track continues after a clip (unless it was paused in the meantime).
+    fn release_main(&self) {
+        if let Some(session) = self
+            .current
+            .as_ref()
+            .and_then(|current| current.session.as_ref())
+        {
+            let _ = session.paused.send(false);
+        }
+    }
+
+    /// Play the waiting clips in order. `held` says that the track is paused for the clip
+    /// that just ended; it continues when no clip is left.
+    fn start_next_clip(&mut self, mut held: bool) {
+        while let Some(clip) = self.clip_queue.pop_front() {
+            if self.play_clip(clip, held) {
+                return;
+            }
+            // A clip that could not be played does not hold the track.
+            held = held && !self.clip_queue.is_empty();
+        }
+        if held {
+            self.release_main();
+        }
+        self.publish();
     }
 
     /// Download the next tracks while the current one plays.
@@ -1326,6 +1595,10 @@ impl Actor {
     /// The pacer of the current track ended: the track is over, the decoder failed, or the
     /// session was stopped by a command (which has already handled the track).
     async fn session_done(&mut self, done: SessionDone) {
+        if self.clip.as_ref().map(|clip| clip.session.id) == Some(done.id) {
+            self.clip_done(done);
+            return;
+        }
         let Some(current) = self.current.take() else {
             return;
         };
@@ -1390,6 +1663,26 @@ impl Actor {
             self.emit(PlayerEvent::QueueChanged);
         }
         self.advance().await;
+    }
+
+    /// A clip is over: the track it held continues, unless another clip follows at once.
+    fn clip_done(&mut self, done: SessionDone) {
+        let Some(clip) = self.clip.take() else {
+            return;
+        };
+        tracing::debug!(target: "cadence::playback", "clip \"{}\" ended after {} ms, error={:?}", clip.name, done.sent_ms, done.error);
+        let error = done
+            .error
+            .filter(|_| done.completed)
+            .map(|error| format!("the clip \"{}\" stopped early: {error}", clip.name));
+        if let Some(message) = &error {
+            self.last_error = Some(message.clone());
+        }
+        self.emit(PlayerEvent::ClipFinished {
+            name: clip.name.clone(),
+            error,
+        });
+        self.start_next_clip(clip.holds_main);
     }
 
     /// The radio stream ended or failed: queued tracks come first, otherwise the station is
